@@ -1,0 +1,3 @@
+[tools]
+caddy = "latest"
+"github:infogulch/xtemplate" = "0.15.0"

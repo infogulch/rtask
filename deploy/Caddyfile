@@ -1,0 +1,102 @@
+# Production Caddyfile for rtask using AuthCrunch caddy-security + GitHub OAuth2.
+#
+# Build Caddy with caddy-security (or with both xtemplate and caddy-security):
+#   xcaddy build --with github.com/greenpau/caddy-security
+#
+# Required environment variables:
+#   RTASK_DOMAIN          Public hostname (e.g. rtask.example.com)
+#   GITHUB_CLIENT_ID      GitHub OAuth App Client ID
+#   GITHUB_CLIENT_SECRET  GitHub OAuth App Client Secret
+#   JWT_SHARED_KEY        High-entropy random secret for signing/verifying JWTs
+#   RTASK_ADMIN_USERS     (Optional) GitHub username granted the "admin" role
+#
+# GitHub OAuth App callback URL:
+#   https://<RTASK_DOMAIN>/auth/oauth2/github/authorization-code-callback
+#
+# Run rtask behind Caddy on loopback so dotauthz trusts 127.0.0.1:
+#   xtemplate -f config.json --listen 127.0.0.1:8080
+
+{
+	order authenticate before respond
+	order authorize before basicauth
+
+	security {
+		oauth identity provider github {
+			realm github
+			driver github
+			client_id {env.GITHUB_CLIENT_ID}
+			client_secret {env.GITHUB_CLIENT_SECRET}
+			scopes user:email read:org
+		}
+
+		authentication portal rtask_portal {
+			crypto default token lifetime 86400
+			crypto key sign-verify {env.JWT_SHARED_KEY}
+
+			enable identity provider github
+			cookie domain {env.RTASK_DOMAIN}
+
+			# Grant every authenticated GitHub user the base "viewer" role
+			transform user {
+				match realm github
+				action add role viewer
+			}
+
+			# Promote team members (customize with your GitHub org/team or username match)
+			transform user {
+				match realm github
+				match org {env.RTASK_GITHUB_ORG}
+				action add role member
+			}
+
+			# Promote designated admin user(s)
+			transform user {
+				match realm github
+				match username {env.RTASK_ADMIN_USER}
+				action add role admin
+			}
+
+			ui {
+				links {
+					"rtask Workspace" "/" icon "las la-columns"
+				}
+			}
+		}
+
+		authorization policy rtask_policy {
+			set auth url /auth/oauth2/github
+			crypto key verify {env.JWT_SHARED_KEY}
+			allow roles admin member viewer
+
+			# Forward verified identity and roles to xtemplate dotauthz
+			inject header "X-Remote-User" from "sub"
+			inject header "X-Remote-Roles" from "roles"
+		}
+	}
+}
+
+{$RTASK_DOMAIN:rtask.example.com} {
+	# Public authentication portal endpoints
+	route /auth* {
+		authenticate with rtask_portal
+	}
+
+	# Public static assets (also marked public in templates/.authz.html)
+	route /assets/* {
+		# Always strip untrusted client identity headers before forwarding
+		request_header -X-Remote-User
+		request_header -X-Remote-Roles
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Protected application routes & SSE streams
+	route {
+		request_header -X-Remote-User
+		request_header -X-Remote-Roles
+		authorize with rtask_policy
+		reverse_proxy 127.0.0.1:8080 {
+			# Flush immediately for SSE live-sync streams
+			flush_interval -1
+		}
+	}
+}

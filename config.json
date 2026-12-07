@@ -1,0 +1,34 @@
+{
+  "controller": {
+    "type": "watchfs",
+    "path": "templates",
+    "debounce": "200ms"
+  },
+  "template_extension": ".html",
+  "minify": false,
+  "precompress": ["gzip"],
+  "listen": "127.0.0.1:8080",
+  "log_level": -2,
+  "plugins": [
+    {
+      "type": "sql",
+      "name": "DB",
+      "driver": "sqlite3",
+      "connstr": "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+    },
+    {
+      "type": "bus",
+      "name": "Bus",
+      "buffer": 32
+    },
+    {
+      "type": "authz",
+      "name": "Authz",
+      "user_header": "X-Remote-User",
+      "roles_header": "X-Remote-Roles",
+      "trusted_proxies": ["127.0.0.1", "::1"],
+      "driver": "sqlite3",
+      "connstr": "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+    }
+  ]
+}

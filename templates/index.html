@@ -1,0 +1,71 @@
+{{- meta "authz" "allow viewer" -}}
+{{- template "load-active-hierarchy" . -}}
+{{- $hier := .Vars.Get "activeHierarchy" -}}
+{{- $rootLvl := try .DB "QueryRow" `SELECT item_type_label, board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
+{{- $btID := "" -}}
+{{- $rootLabel := "Workspace" -}}
+{{- if $rootLvl.OK -}}
+  {{- $rootLabel = $rootLvl.Value.item_type_label -}}
+  {{- if $rootLvl.Value.board_template_id -}}
+    {{- $btID = $rootLvl.Value.board_template_id -}}
+  {{- end -}}
+{{- end -}}
+{{- if not $btID -}}
+  {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+{{- end -}}
+{{- .Vars.Set "pageTitle" $rootLabel -}}
+{{- .Vars.Set "sseURL" "/events" -}}
+{{- .Vars.Set "sseRefreshURL" "/board" -}}
+{{- .Vars.Set "boardParentID" "" -}}
+{{- .Vars.Set "boardTemplateID" $btID -}}
+{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
+{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
+{{template "page-head" .}}
+<header class="workspace-header">
+  <div>
+    <h1>{{$rootLabel}}</h1>
+    <p class="muted small">
+      Active hierarchy: <strong>{{$hier.name}}</strong>
+      {{- if eq (toInt64 $hier.allow_break_hierarchy) (toInt64 1)}}
+        · <span class="pill pill-muted">overrides allowed</span>
+      {{- else}}
+        · <span class="pill pill-locked">🔒 hierarchy locked</span>
+      {{- end}}
+    </p>
+  </div>
+  <div class="workspace-actions">
+    <a href="/templates" class="btn btn-sm">Board &amp; Hierarchy Templates</a>
+  </div>
+</header>
+{{template "kanban-board" .}}
+{{template "page-foot" .}}
+
+{{define "GET /board"}}
+{{- meta "authz" "allow viewer" -}}
+{{- template "load-active-hierarchy" . -}}
+{{- $hier := .Vars.Get "activeHierarchy" -}}
+{{- $rootLvl := try .DB "QueryRow" `SELECT board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
+{{- $btID := "" -}}
+{{- if $rootLvl.OK -}}
+  {{- if $rootLvl.Value.board_template_id -}}
+    {{- $btID = $rootLvl.Value.board_template_id -}}
+  {{- end -}}
+{{- end -}}
+{{- if not $btID -}}
+  {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+{{- end -}}
+{{- .Vars.Set "boardParentID" "" -}}
+{{- .Vars.Set "boardTemplateID" $btID -}}
+{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
+{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
+{{template "kanban-board" .}}
+{{end}}
+
+{{define "SSE /events"}}
+{{- meta "authz" "allow viewer" -}}
+{{- $ch := .Bus.Subscribe "board:root" -}}
+{{- .Flush.SendSSE "connected" "board:root" -}}
+{{- range $ch -}}
+  {{- $.Flush.SendSSE "update" . -}}
+{{- end -}}
+{{end}}

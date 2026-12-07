@@ -1,0 +1,19 @@
+# Local scratch & evaluation artifacts
+.scratch/
+
+# SQLite databases and WAL/SHM files
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Precompressed static files generated at runtime (if any)
+templates/assets/*.gz
+templates/assets/*.br
+templates/assets/*.zst
+
+# Temporary test outputs
+/tmp/
+*.log

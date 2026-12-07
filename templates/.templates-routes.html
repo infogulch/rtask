@@ -1,0 +1,458 @@
+{{define "studio-respond"}}
+{{- $msg := .Vars.Get "studioMsg" | default "Saved." -}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
+  {{template "templates-studio-body" .}}
+  {{template "toast-partial" (dict "Kind" "success" "Message" $msg)}}
+{{- else -}}
+  {{.Resp.AddHeader "Location" "/templates"}}
+  {{.Resp.RespondWith 303 ""}}
+{{- end -}}
+{{end}}
+
+{{define "studio-error"}}
+{{- $status := .Vars.Get "studioStatus" | default 422 -}}
+{{- $msg := .Vars.Get "studioErr" | default "Invalid request." -}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
+  {{.Resp.RespondWith $status (.X.Template "toast-partial" (dict "Kind" "error" "Message" $msg))}}
+{{- else -}}
+  {{- .Vars.Set "errorHeading" (printf "%v · Error" $status) -}}
+  {{- .Vars.Set "errorMessage" $msg -}}
+  {{- .Vars.Set "errorBack" "/templates" -}}
+  {{.Resp.RespondWith $status (.X.Template "error-page" .)}}
+{{- end -}}
+{{end}}
+
+{{define "POST /templates/boards"}}
+{{- meta "authz" "allow admin" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $desc := .Req.FormValue "description" | trim -}}
+{{- $strict := 0 -}}
+{{- if eq (.Req.FormValue "strict_progression") "1"}}{{$strict = 1}}{{end -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Board template name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $r := try .DB "QueryVal" `INSERT INTO board_templates (name, description, strict_progression) VALUES (?, ?, ?) RETURNING id` $name $desc $strict -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Board template name already exists." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $btID := $r.Value -}}
+{{- $rawCols := .Req.FormValue "columns" | trim -}}
+{{- $colNames := list "Backlog" "In Progress" "Done" -}}
+{{- if ne $rawCols "" -}}
+  {{- $colNames = list -}}
+  {{- range ($rawCols | splitList ",") -}}
+    {{- $c := . | trim -}}
+    {{- if ne $c ""}}{{$colNames = $colNames | append $c}}{{end -}}
+  {{- end -}}
+  {{- if eq (len $colNames) 0}}{{$colNames = list "Backlog" "In Progress" "Done"}}{{end -}}
+{{- end -}}
+{{- $palette := list "#64748b" "#3b82f6" "#f59e0b" "#22c55e" "#8b5cf6" "#ec4899" -}}
+{{- $colIDs := list -}}
+{{- range $idx, $cname := $colNames -}}
+  {{- $color := index $palette (mod $idx (len $palette)) -}}
+  {{- $isDone := 0 -}}
+  {{- if eq (add $idx 1) (len $colNames)}}{{$isDone = 1}}{{end -}}
+  {{- $cid := $.DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, ?, ?, ?, ?) RETURNING id` $btID $cname $idx $color $isDone -}}
+  {{- $colIDs = $colIDs | append $cid -}}
+{{- end -}}
+{{- /* Seed linear transitions by default */ -}}
+{{- range $idx, $cid := $colIDs -}}
+  {{- if lt (add $idx 1) (len $colIDs) -}}
+    {{- $nextCID := index $colIDs (add $idx 1) -}}
+    {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $cid $nextCID -}}
+  {{- end -}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Created board template \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}"}}
+{{- meta "authz" "allow admin" -}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $desc := .Req.FormValue "description" | trim -}}
+{{- $strict := 0 -}}
+{{- if eq (.Req.FormValue "strict_progression") "1"}}{{$strict = 1}}{{end -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Board template name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $r := try .DB "Exec" `UPDATE board_templates SET name = ?, description = ?, strict_progression = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $name $desc $strict $btID -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Could not update board template (duplicate name?)." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Updated board template \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}/columns"}}
+{{- meta "authz" "allow admin" -}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $color := .Req.FormValue "color" | trim | default "#64748b" -}}
+{{- $posStr := .Req.FormValue "position" | trim | default "0" -}}
+{{- $isDone := 0 -}}
+{{- if eq (.Req.FormValue "is_done") "1"}}{{$isDone = 1}}{{end -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Column name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $r := try .DB "Exec" `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, ?, ?, ?, ?)` $btID $name (toInt64 $posStr) $color $isDone -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Column name already exists on this board." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Added column \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}/columns/{colId}"}}
+{{- meta "authz" "allow admin" -}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- $colID := .Req.PathValue "colId" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $color := .Req.FormValue "color" | trim | default "#64748b" -}}
+{{- $posStr := .Req.FormValue "position" | trim | default "0" -}}
+{{- $isDone := 0 -}}
+{{- if eq (.Req.FormValue "is_done") "1"}}{{$isDone = 1}}{{end -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Column name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $r := try .DB "Exec" `UPDATE board_columns SET name = ?, position = ?, color = ?, is_done = ? WHERE id = ? AND board_template_id = ?` $name (toInt64 $posStr) $color $isDone $colID $btID -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Could not update column (duplicate name?)." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Updated column \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}/columns/{colId}/delete"}}
+{{- meta "authz" "allow admin" -}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- $colID := .Req.PathValue "colId" -}}
+{{- $count := .DB.QueryVal `SELECT COUNT(*) FROM board_columns WHERE board_template_id = ?` $btID | toInt64 -}}
+{{- if le $count (toInt64 1) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "A board template must keep at least one column." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $fallback := .DB.QueryVal `SELECT id FROM board_columns WHERE board_template_id = ? AND id != ? ORDER BY position ASC, id ASC LIMIT 1` $btID $colID -}}
+{{- $_ := .DB.Exec `UPDATE items SET column_id = ? WHERE column_id = ?` $fallback $colID -}}
+{{- $_ := .DB.Exec `DELETE FROM board_columns WHERE id = ? AND board_template_id = ?` $colID $btID -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" "Column removed and any items migrated." -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}/transitions"}}
+{{- meta "authz" "allow admin" -}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- .Req.ParseForm -}}
+{{- $preset := .Req.FormValue "preset" | trim -}}
+{{- $cols := .DB.QueryRows `SELECT id, position FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
+{{- $_ := .DB.Exec `DELETE FROM board_transitions WHERE board_template_id = ?` $btID -}}
+
+{{- if eq $preset "none" -}}
+  {{- .Vars.Set "studioMsg" "Cleared all allowed transitions." -}}
+{{- else if eq $preset "all" -}}
+  {{- range $i, $f := $cols -}}
+    {{- range $j, $t := $cols -}}
+      {{- if ne $i $j -}}
+        {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $f.id $t.id -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- .Vars.Set "studioMsg" "Applied preset: allow all transitions." -}}
+{{- else if eq $preset "forward" -}}
+  {{- range $i, $f := $cols -}}
+    {{- range $j, $t := $cols -}}
+      {{- if lt $i $j -}}
+        {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $f.id $t.id -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- .Vars.Set "studioMsg" "Applied preset: forward-only transitions." -}}
+{{- else if eq $preset "linear" -}}
+  {{- range $i, $f := $cols -}}
+    {{- if lt (add $i 1) (len $cols) -}}
+      {{- $t := index $cols (add $i 1) -}}
+      {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $f.id $t.id -}}
+    {{- end -}}
+  {{- end -}}
+  {{- .Vars.Set "studioMsg" "Applied preset: linear (+1) transitions." -}}
+{{- else if eq $preset "adjacent" -}}
+  {{- range $i, $f := $cols -}}
+    {{- range $j, $t := $cols -}}
+      {{- if or (eq (add $i 1) $j) (eq (add $j 1) $i) -}}
+        {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $f.id $t.id -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- .Vars.Set "studioMsg" "Applied preset: adjacent (±1) transitions." -}}
+{{- else -}}
+  {{- $validColSet := dict -}}
+  {{- range $cols -}}
+    {{- $validColSet = $validColSet | set (printf "%v" .id) true -}}
+  {{- end -}}
+  {{- range (index .Req.PostForm "transition") -}}
+    {{- $parts := . | splitList ":" -}}
+    {{- if eq (len $parts) 2 -}}
+      {{- $fID := index $parts 0 -}}
+      {{- $tID := index $parts 1 -}}
+      {{- if and (ne $fID $tID) (hasKey $fID $validColSet) (hasKey $tID $validColSet) -}}
+        {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $fID $tID -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- .Vars.Set "studioMsg" "Saved transition matrix." -}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "delete-board-template-action"}}
+{{- $btID := .Req.PathValue "id" -}}
+{{- $total := .DB.QueryVal `SELECT COUNT(*) FROM board_templates` | toInt64 -}}
+{{- if le $total (toInt64 1) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Cannot delete the last remaining board template." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $inUse := .DB.QueryVal `SELECT COUNT(*) FROM items i JOIN board_columns bc ON bc.id = i.column_id WHERE bc.board_template_id = ?` $btID | toInt64 -}}
+{{- if gt $inUse (toInt64 0) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" (printf "Cannot delete board template while %d item(s) still use its columns." $inUse) -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Exec `DELETE FROM board_templates WHERE id = ?` $btID -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" "Board template deleted." -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "DELETE /templates/boards/{id}"}}
+{{- meta "authz" "allow admin" -}}
+{{template "delete-board-template-action" .}}
+{{end}}
+
+{{define "POST /templates/boards/{id}/delete"}}
+{{- meta "authz" "allow admin" -}}
+{{template "delete-board-template-action" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies"}}
+{{- meta "authz" "allow admin" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $desc := .Req.FormValue "description" | trim -}}
+{{- $allowBreak := 0 -}}
+{{- if eq (.Req.FormValue "allow_break_hierarchy") "1"}}{{$allowBreak = 1}}{{end -}}
+{{- $rootBT := .Req.FormValue "root_board_template_id" | trim -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy template name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- if eq $rootBT "" -}}
+  {{- $rootBT = printf "%v" (.DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1`) -}}
+{{- end -}}
+{{- $r := try .DB "QueryVal" `INSERT INTO hierarchy_templates (name, description, allow_break_hierarchy, is_active) VALUES (?, ?, ?, 0) RETURNING id` $name $desc $allowBreak -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy template name already exists." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $hid := $r.Value -}}
+{{- $_ := .DB.Exec `INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id) VALUES (?, 0, 'Workspace', CAST(NULLIF(?, '') AS INTEGER))` $hid $rootBT -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Created hierarchy template \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies/{id}"}}
+{{- meta "authz" "allow admin" -}}
+{{- $hid := .Req.PathValue "id" -}}
+{{- $name := .Req.FormValue "name" | trim -}}
+{{- $desc := .Req.FormValue "description" | trim -}}
+{{- $allowBreak := 0 -}}
+{{- if eq (.Req.FormValue "allow_break_hierarchy") "1"}}{{$allowBreak = 1}}{{end -}}
+{{- if eq $name "" -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy template name is required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $r := try .DB "Exec" `UPDATE hierarchy_templates SET name = ?, description = ?, allow_break_hierarchy = ? WHERE id = ?` $name $desc $allowBreak $hid -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Could not update hierarchy template." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Updated hierarchy template \"%s\"." $name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies/{id}/levels"}}
+{{- meta "authz" "allow admin" -}}
+{{- $hid := .Req.PathValue "id" -}}
+{{- $depthStr := .Req.FormValue "depth" | trim -}}
+{{- $label := .Req.FormValue "item_type_label" | trim -}}
+{{- $btID := .Req.FormValue "board_template_id" | trim -}}
+{{- if or (eq $depthStr "") (eq $label "") -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Depth and item label are required." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $depth := toInt64 $depthStr -}}
+{{- if lt $depth (toInt64 0) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Depth must be 0 or greater." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- if and (eq $depth (toInt64 0)) (eq $btID "") -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Depth 0 (Root) requires a board template." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Exec `
+  INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id)
+  VALUES (?, ?, ?, CAST(NULLIF(?, '') AS INTEGER))
+  ON CONFLICT(hierarchy_template_id, depth)
+  DO UPDATE SET item_type_label = excluded.item_type_label, board_template_id = excluded.board_template_id
+` $hid $depth $label $btID -}}
+
+{{- /* If this hierarchy is active and depth 0 board changed, migrate root items cleanly */ -}}
+{{- $isActive := .DB.QueryVal `SELECT is_active FROM hierarchy_templates WHERE id = ?` $hid | toInt64 -}}
+{{- if and (eq $isActive (toInt64 1)) (eq $depth (toInt64 0)) (ne $btID "") -}}
+  {{- $_ := .DB.Exec `
+    UPDATE items
+    SET column_id = COALESCE(
+      (SELECT nc.id FROM board_columns nc
+       JOIN board_columns oc ON oc.id = items.column_id
+       WHERE nc.board_template_id = ? AND LOWER(nc.name) = LOWER(oc.name)
+       LIMIT 1),
+      (SELECT nc.id FROM board_columns nc
+       JOIN board_columns oc ON oc.id = items.column_id
+       WHERE nc.board_template_id = ? AND oc.is_done = 1 AND nc.is_done = 1
+       ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
+      (SELECT nc.id FROM board_columns nc
+       WHERE nc.board_template_id = ?
+       ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
+    )
+    WHERE parent_id IS NULL
+      AND column_id NOT IN (SELECT id FROM board_columns WHERE board_template_id = ?)
+  ` $btID $btID $btID $btID -}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" (printf "Saved depth %d level (%s)." $depth $label) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies/{id}/levels/{levelId}/delete"}}
+{{- meta "authz" "allow admin" -}}
+{{- $hid := .Req.PathValue "id" -}}
+{{- $levelID := .Req.PathValue "levelId" -}}
+{{- $r := try .DB "QueryVal" `SELECT depth FROM hierarchy_levels WHERE id = ? AND hierarchy_template_id = ?` $levelID $hid -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 404 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy level not found." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- if eq (toInt64 $r.Value) (toInt64 0) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Cannot delete depth 0 (Root) level." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Exec `DELETE FROM hierarchy_levels WHERE id = ? AND hierarchy_template_id = ?` $levelID $hid -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" "Hierarchy level removed." -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies/{id}/activate"}}
+{{- meta "authz" "allow admin" -}}
+{{- $hid := .Req.PathValue "id" -}}
+{{- $r := try .DB "QueryRow" `SELECT id, name FROM hierarchy_templates WHERE id = ?` $hid -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 404 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy template not found." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 0` -}}
+{{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 1 WHERE id = ?` $hid -}}
+
+{{- /* Migrate root items to the newly active root board template */ -}}
+{{- $rootBTR := try .DB "QueryVal" `SELECT board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hid -}}
+{{- if $rootBTR.OK -}}
+  {{- if $rootBTR.Value -}}
+    {{- $btID := $rootBTR.Value -}}
+    {{- $_ := .DB.Exec `
+      UPDATE items
+      SET column_id = COALESCE(
+        (SELECT nc.id FROM board_columns nc
+         JOIN board_columns oc ON oc.id = items.column_id
+         WHERE nc.board_template_id = ? AND LOWER(nc.name) = LOWER(oc.name)
+         LIMIT 1),
+        (SELECT nc.id FROM board_columns nc
+         JOIN board_columns oc ON oc.id = items.column_id
+         WHERE nc.board_template_id = ? AND oc.is_done = 1 AND nc.is_done = 1
+         ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
+        (SELECT nc.id FROM board_columns nc
+         WHERE nc.board_template_id = ?
+         ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
+      )
+      WHERE parent_id IS NULL
+        AND column_id NOT IN (SELECT id FROM board_columns WHERE board_template_id = ?)
+    ` $btID $btID $btID $btID -}}
+  {{- end -}}
+{{- end -}}
+{{- $_ := .DB.Commit -}}
+{{- $_ := .Bus.Publish "board:root" (`{"kind":"board"}`) -}}
+{{- .Vars.Set "studioMsg" (printf "Activated hierarchy \"%s\"." $r.Value.name) -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "delete-hierarchy-template-action"}}
+{{- $hid := .Req.PathValue "id" -}}
+{{- $r := try .DB "QueryRow" `SELECT id, is_active FROM hierarchy_templates WHERE id = ?` $hid -}}
+{{- if not $r.OK -}}
+  {{- .Vars.Set "studioStatus" 404 -}}
+  {{- .Vars.Set "studioErr" "Hierarchy template not found." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- if eq (toInt64 $r.Value.is_active) (toInt64 1) -}}
+  {{- .Vars.Set "studioStatus" 422 -}}
+  {{- .Vars.Set "studioErr" "Cannot delete the currently active hierarchy template." -}}
+  {{template "studio-error" .}}
+{{- end -}}
+{{- $_ := .DB.Exec `DELETE FROM hierarchy_templates WHERE id = ?` $hid -}}
+{{- $_ := .DB.Commit -}}
+{{- .Vars.Set "studioMsg" "Hierarchy template deleted." -}}
+{{template "studio-respond" .}}
+{{end}}
+
+{{define "DELETE /templates/hierarchies/{id}"}}
+{{- meta "authz" "allow admin" -}}
+{{template "delete-hierarchy-template-action" .}}
+{{end}}
+
+{{define "POST /templates/hierarchies/{id}/delete"}}
+{{- meta "authz" "allow admin" -}}
+{{template "delete-hierarchy-template-action" .}}
+{{end}}

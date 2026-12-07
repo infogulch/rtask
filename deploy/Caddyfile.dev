@@ -1,0 +1,18 @@
+# Zero-friction local development Caddyfile for rtask (no GitHub OAuth secrets needed).
+#
+# 1. Start rtask:
+#      mise exec -- xtemplate -f config.json --listen 127.0.0.1:8080
+# 2. Start this dev proxy (default user: alice, role: admin):
+#      caddy run --config deploy/Caddyfile.dev
+#    Or impersonate a different user/role:
+#      RTASK_DEV_USER=bob RTASK_DEV_ROLES=member caddy run --config deploy/Caddyfile.dev
+#      RTASK_DEV_USER=carol RTASK_DEV_ROLES=viewer caddy run --config deploy/Caddyfile.dev
+# 3. Open http://localhost:8081
+
+:8081 {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+		header_up X-Remote-User {$RTASK_DEV_USER:alice}
+		header_up X-Remote-Roles {$RTASK_DEV_ROLES:admin}
+	}
+}

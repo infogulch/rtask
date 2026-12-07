@@ -1,0 +1,330 @@
+{{- meta "authz" "allow viewer" -}}
+{{- .Vars.Set "pageTitle" "Board & Hierarchy Templates" -}}
+{{template "page-head" .}}
+<div class="templates-page">
+  <header class="workspace-header">
+    <div>
+      <h1>Templates Studio</h1>
+      <p class="muted small">Configure custom board templates, strict transition matrices, and recursive hierarchy policies.</p>
+    </div>
+    <div class="workspace-actions">
+      <a href="/" class="btn btn-sm">← Back to Workspace</a>
+    </div>
+  </header>
+
+  {{template "templates-studio-body" .}}
+</div>
+{{template "page-foot" .}}
+
+{{define "templates-studio-body"}}
+{{- $isAdmin := .Authz.Can "POST" "/templates/boards" -}}
+{{- $boards := .DB.QueryRows `SELECT id, name, description, strict_progression FROM board_templates ORDER BY id ASC` | collect -}}
+{{- $hierarchies := .DB.QueryRows `SELECT id, name, description, allow_break_hierarchy, is_active FROM hierarchy_templates ORDER BY is_active DESC, id ASC` | collect -}}
+<div id="templates-studio" class="studio-grid">
+  <!-- Hierarchy Templates Section -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>Hierarchy Templates</h2>
+        <p class="muted small">Define item labels and default child boards per depth, plus whether items may override their hierarchy.</p>
+      </div>
+    </div>
+
+    {{- if $isAdmin}}
+    <form class="create-box" method="POST" action="/templates/hierarchies"
+          hx-post="/templates/hierarchies" hx-target="#templates-studio" hx-swap="outerMorph">
+      <h3>New hierarchy template</h3>
+      <div class="form-row">
+        <input type="text" name="name" placeholder="Hierarchy name (e.g. Squad Delivery)" required class="input input-sm">
+        <input type="text" name="description" placeholder="Short description" class="input input-sm">
+        <select name="root_board_template_id" class="input input-sm" aria-label="Root board template">
+          {{- range $boards}}
+          <option value="{{.id}}">Root: {{.name}}</option>
+          {{- end}}
+        </select>
+        <label class="check-inline">
+          <input type="checkbox" name="allow_break_hierarchy" value="1" checked>
+          Allow break-hierarchy
+        </label>
+        <button type="submit" class="btn btn-sm btn-primary">Create hierarchy</button>
+      </div>
+    </form>
+    {{- end}}
+
+    <div class="template-cards">
+      {{- range $h := $hierarchies}}
+      {{- $levels := $.DB.QueryRows `
+        SELECT hl.id, hl.depth, hl.item_type_label, hl.board_template_id, bt.name AS board_name
+        FROM hierarchy_levels hl
+        LEFT JOIN board_templates bt ON bt.id = hl.board_template_id
+        WHERE hl.hierarchy_template_id = ?
+        ORDER BY hl.depth ASC
+      ` $h.id | collect -}}
+      <article class="template-card{{if eq (toInt64 $h.is_active) (toInt64 1)}} template-card-active{{end}}" id="hierarchy-{{$h.id}}">
+        <div class="template-card-head">
+          <div>
+            <h3>
+              {{$h.name}}
+              {{- if eq (toInt64 $h.is_active) (toInt64 1)}}
+              <span class="pill pill-active">Active</span>
+              {{- end}}
+              {{- if eq (toInt64 $h.allow_break_hierarchy) (toInt64 1)}}
+              <span class="pill pill-muted">Breakable</span>
+              {{- else}}
+              <span class="pill pill-locked">🔒 Locked</span>
+              {{- end}}
+            </h3>
+            {{- if $h.description}}<p class="muted small">{{$h.description}}</p>{{end}}
+          </div>
+          {{- if $isAdmin}}
+          <div class="template-card-actions">
+            {{- if eq (toInt64 $h.is_active) (toInt64 0)}}
+            <form method="POST" action="/templates/hierarchies/{{$h.id}}/activate"
+                  hx-post="/templates/hierarchies/{{$h.id}}/activate" hx-target="#templates-studio" hx-swap="outerMorph">
+              <button type="submit" class="btn btn-sm btn-primary">Activate</button>
+            </form>
+            <form method="POST" action="/templates/hierarchies/{{$h.id}}/delete"
+                  hx-delete="/templates/hierarchies/{{$h.id}}" hx-target="#templates-studio" hx-swap="outerMorph">
+              <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+            </form>
+            {{- end}}
+          </div>
+          {{- end}}
+        </div>
+
+        {{- if $isAdmin}}
+        <form class="form-row compact-form" method="POST" action="/templates/hierarchies/{{$h.id}}"
+              hx-post="/templates/hierarchies/{{$h.id}}" hx-target="#templates-studio" hx-swap="outerMorph">
+          <input type="text" name="name" value="{{$h.name}}" required class="input input-xs">
+          <input type="text" name="description" value="{{$h.description}}" placeholder="Description" class="input input-xs">
+          <label class="check-inline small">
+            <input type="checkbox" name="allow_break_hierarchy" value="1"{{if eq (toInt64 $h.allow_break_hierarchy) (toInt64 1)}} checked{{end}}>
+            Allow break-hierarchy overrides
+          </label>
+          <button type="submit" class="btn btn-xs">Save settings</button>
+        </form>
+        {{- end}}
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Depth</th>
+              <th>Item label</th>
+              <th>Default child board</th>
+              {{- if $isAdmin}}<th></th>{{end}}
+            </tr>
+          </thead>
+          <tbody>
+            {{- range $lvl := $levels}}
+            <tr>
+              <td><code>{{$lvl.depth}}</code>{{if eq (toInt64 $lvl.depth) (toInt64 0)}} <span class="muted small">(Root)</span>{{end}}</td>
+              <td>{{$lvl.item_type_label}}</td>
+              <td>
+                {{- if $lvl.board_name}}
+                  <span class="pill pill-board">{{$lvl.board_name}}</span>
+                {{- else}}
+                  <span class="muted small">Leaf (no child board)</span>
+                {{- end}}
+              </td>
+              {{- if $isAdmin}}
+              <td class="td-right">
+                {{- if gt (toInt64 $lvl.depth) (toInt64 0)}}
+                <form method="POST" action="/templates/hierarchies/{{$h.id}}/levels/{{$lvl.id}}/delete"
+                      hx-post="/templates/hierarchies/{{$h.id}}/levels/{{$lvl.id}}/delete" hx-target="#templates-studio" hx-swap="outerMorph" class="inline-form">
+                  <button type="submit" class="btn btn-xs btn-ghost btn-danger-text">Remove</button>
+                </form>
+                {{- end}}
+              </td>
+              {{- end}}
+            </tr>
+            {{- end}}
+          </tbody>
+        </table>
+
+        {{- if $isAdmin}}
+        <form class="form-row compact-form" method="POST" action="/templates/hierarchies/{{$h.id}}/levels"
+              hx-post="/templates/hierarchies/{{$h.id}}/levels" hx-target="#templates-studio" hx-swap="outerMorph">
+          <input type="number" name="depth" min="0" value="{{len $levels}}" required class="input input-xs input-num" title="Depth">
+          <input type="text" name="item_type_label" placeholder="Item label (e.g. Subtask)" required class="input input-xs">
+          <select name="board_template_id" class="input input-xs" aria-label="Default child board">
+            <option value="">Leaf (no child board)</option>
+            {{- range $boards}}
+            <option value="{{.id}}">{{.name}}</option>
+            {{- end}}
+          </select>
+          <button type="submit" class="btn btn-xs">Set level</button>
+        </form>
+        {{- end}}
+      </article>
+      {{- end}}
+    </div>
+  </section>
+
+  <!-- Board Templates Section -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>Board Templates</h2>
+        <p class="muted small">Customize columns, done states, strict progression enforcement, and allowed transition matrices.</p>
+      </div>
+    </div>
+
+    {{- if $isAdmin}}
+    <form class="create-box" method="POST" action="/templates/boards"
+          hx-post="/templates/boards" hx-target="#templates-studio" hx-swap="outerMorph">
+      <h3>New board template</h3>
+      <div class="form-row">
+        <input type="text" name="name" placeholder="Board name (e.g. Bug Triage)" required class="input input-sm">
+        <input type="text" name="description" placeholder="Short description" class="input input-sm">
+        <input type="text" name="columns" placeholder="Columns (comma-separated, e.g. New, Triaged, Fixed)" class="input input-sm">
+        <label class="check-inline">
+          <input type="checkbox" name="strict_progression" value="1">
+          Strict progression
+        </label>
+        <button type="submit" class="btn btn-sm btn-primary">Create board</button>
+      </div>
+    </form>
+    {{- end}}
+
+    <div class="template-cards">
+      {{- range $bt := $boards}}
+      {{- $cols := $.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $bt.id | collect -}}
+      {{- $transRows := $.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $bt.id | collect -}}
+      {{- $transMap := dict -}}
+      {{- range $tr := $transRows -}}
+        {{- $key := printf "%v:%v" $tr.from_column_id $tr.to_column_id -}}
+        {{- $transMap = $transMap | set $key true -}}
+      {{- end -}}
+      <article class="template-card" id="board-template-{{$bt.id}}">
+        <div class="template-card-head">
+          <div>
+            <h3>
+              {{$bt.name}}
+              {{- if eq (toInt64 $bt.strict_progression) (toInt64 1)}}
+              <span class="pill pill-strict">Strict progression</span>
+              {{- else}}
+              <span class="pill pill-muted">Free movement</span>
+              {{- end}}
+            </h3>
+            {{- if $bt.description}}<p class="muted small">{{$bt.description}}</p>{{end}}
+          </div>
+          {{- if $isAdmin}}
+          <form method="POST" action="/templates/boards/{{$bt.id}}/delete"
+                hx-delete="/templates/boards/{{$bt.id}}" hx-target="#templates-studio" hx-swap="outerMorph">
+            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+          </form>
+          {{- end}}
+        </div>
+
+        {{- if $isAdmin}}
+        <form class="form-row compact-form" method="POST" action="/templates/boards/{{$bt.id}}"
+              hx-post="/templates/boards/{{$bt.id}}" hx-target="#templates-studio" hx-swap="outerMorph">
+          <input type="text" name="name" value="{{$bt.name}}" required class="input input-xs">
+          <input type="text" name="description" value="{{$bt.description}}" placeholder="Description" class="input input-xs">
+          <label class="check-inline small">
+            <input type="checkbox" name="strict_progression" value="1"{{if eq (toInt64 $bt.strict_progression) (toInt64 1)}} checked{{end}}>
+            Enforce strict transitions (HTTP 422 on disallowed move)
+          </label>
+          <button type="submit" class="btn btn-xs">Save board</button>
+        </form>
+        {{- end}}
+
+        <h4 class="sub-heading">Columns</h4>
+        <div class="columns-editor">
+          {{- range $col := $cols}}
+          <div class="col-row">
+            {{- if $isAdmin}}
+            <form class="form-row compact-form" method="POST" action="/templates/boards/{{$bt.id}}/columns/{{$col.id}}"
+                  hx-post="/templates/boards/{{$bt.id}}/columns/{{$col.id}}" hx-target="#templates-studio" hx-swap="outerMorph">
+              <input type="color" name="color" value="{{$col.color}}" class="input-color" aria-label="Color">
+              <input type="number" name="position" value="{{$col.position}}" class="input input-xs input-num" title="Order">
+              <input type="text" name="name" value="{{$col.name}}" required class="input input-xs">
+              <label class="check-inline small">
+                <input type="checkbox" name="is_done" value="1"{{if eq (toInt64 $col.is_done) (toInt64 1)}} checked{{end}}>
+                Done
+              </label>
+              <button type="submit" class="btn btn-xs">Save</button>
+            </form>
+            <form method="POST" action="/templates/boards/{{$bt.id}}/columns/{{$col.id}}/delete"
+                  hx-post="/templates/boards/{{$bt.id}}/columns/{{$col.id}}/delete" hx-target="#templates-studio" hx-swap="outerMorph" class="inline-form">
+              <button type="submit" class="btn btn-xs btn-ghost btn-danger-text">×</button>
+            </form>
+            {{- else}}
+            <span class="col-dot" style="background-color: {{$col.color}}"></span>
+            <span>{{$col.name}}</span>
+            {{- if eq (toInt64 $col.is_done) (toInt64 1)}}<span class="col-done-tag">Done</span>{{end}}
+            {{- end}}
+          </div>
+          {{- end}}
+        </div>
+
+        {{- if $isAdmin}}
+        <form class="form-row compact-form" method="POST" action="/templates/boards/{{$bt.id}}/columns"
+              hx-post="/templates/boards/{{$bt.id}}/columns" hx-target="#templates-studio" hx-swap="outerMorph">
+          <input type="color" name="color" value="#6366f1" class="input-color" aria-label="Color">
+          <input type="number" name="position" value="{{len $cols}}" class="input input-xs input-num" title="Order">
+          <input type="text" name="name" placeholder="New column name" required class="input input-xs">
+          <label class="check-inline small">
+            <input type="checkbox" name="is_done" value="1">
+            Done
+          </label>
+          <button type="submit" class="btn btn-xs">Add column</button>
+        </form>
+        {{- end}}
+
+        <h4 class="sub-heading">Allowed Transitions Matrix (From → To)</h4>
+        <form method="POST" action="/templates/boards/{{$bt.id}}/transitions"
+              hx-post="/templates/boards/{{$bt.id}}/transitions" hx-target="#templates-studio" hx-swap="outerMorph">
+          <div class="matrix-scroll">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th>From \ To</th>
+                  {{- range $to := $cols}}
+                  <th>{{$to.name}}</th>
+                  {{- end}}
+                </tr>
+              </thead>
+              <tbody>
+                {{- range $from := $cols}}
+                <tr>
+                  <th>{{$from.name}}</th>
+                  {{- range $to := $cols}}
+                  {{- $key := printf "%v:%v" $from.id $to.id}}
+                  {{- $checked := hasKey $key $transMap}}
+                  <td class="matrix-cell">
+                    {{- if eq (printf "%v" $from.id) (printf "%v" $to.id)}}
+                      <span class="muted" title="Within-column reordering is always allowed">—</span>
+                    {{- else}}
+                      <input type="checkbox"
+                             name="transition"
+                             value="{{$key}}"
+                             {{if $checked}} checked{{end}}
+                             {{if not $isAdmin}} disabled{{end}}
+                             aria-label="Allow {{$from.name}} to {{$to.name}}">
+                    {{- end}}
+                  </td>
+                  {{- end}}
+                </tr>
+                {{- end}}
+              </tbody>
+            </table>
+          </div>
+          {{- if $isAdmin}}
+          <div class="matrix-actions">
+            <button type="submit" class="btn btn-xs btn-primary">Save matrix</button>
+            <span class="muted small">Presets:</span>
+            <button type="submit" name="preset" value="linear" class="btn btn-xs">Linear (+1)</button>
+            <button type="submit" name="preset" value="forward" class="btn btn-xs">Forward only</button>
+            <button type="submit" name="preset" value="adjacent" class="btn btn-xs">Adjacent (±1)</button>
+            <button type="submit" name="preset" value="all" class="btn btn-xs">Allow all</button>
+            <button type="submit" name="preset" value="none" class="btn btn-xs btn-ghost">Clear all</button>
+          </div>
+          {{- end}}
+        </form>
+      </article>
+      {{- end}}
+    </div>
+  </section>
+</div>
+{{end}}

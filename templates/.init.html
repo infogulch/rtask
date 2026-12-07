@@ -1,0 +1,169 @@
+{{define "INIT 01-schema"}}
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS board_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  strict_progression INTEGER NOT NULL DEFAULT 0 CHECK (strict_progression IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS board_columns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  board_template_id INTEGER NOT NULL REFERENCES board_templates(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  color TEXT NOT NULL DEFAULT '#64748b',
+  is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
+  UNIQUE(board_template_id, name)
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS board_transitions (
+  board_template_id INTEGER NOT NULL REFERENCES board_templates(id) ON DELETE CASCADE,
+  from_column_id INTEGER NOT NULL REFERENCES board_columns(id) ON DELETE CASCADE,
+  to_column_id INTEGER NOT NULL REFERENCES board_columns(id) ON DELETE CASCADE,
+  PRIMARY KEY (board_template_id, from_column_id, to_column_id)
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS hierarchy_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  allow_break_hierarchy INTEGER NOT NULL DEFAULT 1 CHECK (allow_break_hierarchy IN (0, 1)),
+  is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS hierarchy_levels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hierarchy_template_id INTEGER NOT NULL REFERENCES hierarchy_templates(id) ON DELETE CASCADE,
+  depth INTEGER NOT NULL CHECK (depth >= 0),
+  item_type_label TEXT NOT NULL,
+  board_template_id INTEGER REFERENCES board_templates(id) ON DELETE SET NULL,
+  UNIQUE(hierarchy_template_id, depth)
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id INTEGER REFERENCES items(id) ON DELETE CASCADE,
+  column_id INTEGER NOT NULL REFERENCES board_columns(id) ON DELETE RESTRICT,
+  position INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  board_override_mode TEXT NOT NULL DEFAULT 'inherit' CHECK (board_override_mode IN ('inherit', 'enabled', 'disabled')),
+  override_board_template_id INTEGER REFERENCES board_templates(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+)` -}}
+
+{{- $_ := .DB.Exec `
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  author TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+)` -}}
+
+{{- $_ := .DB.Exec `CREATE INDEX IF NOT EXISTS idx_items_parent_col_pos ON items(parent_id, column_id, position, id)` -}}
+{{- $_ := .DB.Exec `CREATE INDEX IF NOT EXISTS idx_board_columns_tpl_pos ON board_columns(board_template_id, position, id)` -}}
+{{- $_ := .DB.Exec `CREATE INDEX IF NOT EXISTS idx_comments_item_created ON comments(item_id, created_at, id)` -}}
+{{end}}
+
+{{define "INIT 02-views"}}
+{{- $_ := .DB.Exec `DROP VIEW IF EXISTS item_details` -}}
+{{- $_ := .DB.Exec `DROP VIEW IF EXISTS item_tree` -}}
+
+{{- $_ := .DB.Exec `
+CREATE VIEW item_tree AS
+WITH RECURSIVE tree(id, parent_id, depth) AS (
+  SELECT id, parent_id, 1 FROM items WHERE parent_id IS NULL
+  UNION ALL
+  SELECT i.id, i.parent_id, t.depth + 1
+  FROM items i
+  JOIN tree t ON i.parent_id = t.id
+)
+SELECT id, parent_id, depth FROM tree
+` -}}
+
+{{- $_ := .DB.Exec `
+CREATE VIEW item_details AS
+SELECT
+  i.id,
+  i.parent_id,
+  i.column_id,
+  i.position,
+  i.title,
+  i.description,
+  i.created_by,
+  i.board_override_mode,
+  i.override_board_template_id,
+  i.created_at,
+  i.updated_at,
+  t.depth,
+  bc.name AS column_name,
+  bc.color AS column_color,
+  bc.is_done AS column_is_done,
+  bc.board_template_id AS parent_board_template_id,
+  COALESCE(hl.item_type_label, 'Item') AS item_type_label,
+  hl.board_template_id AS inherited_board_template_id,
+  CASE
+    WHEN i.board_override_mode = 'disabled' THEN NULL
+    WHEN i.board_override_mode = 'enabled' THEN i.override_board_template_id
+    ELSE hl.board_template_id
+  END AS effective_board_template_id,
+  (SELECT COUNT(*) FROM items c WHERE c.parent_id = i.id) AS child_count,
+  (SELECT COUNT(*) FROM items c JOIN board_columns cbc ON cbc.id = c.column_id WHERE c.parent_id = i.id AND cbc.is_done = 1) AS child_done_count,
+  (SELECT COUNT(*) FROM comments cm WHERE cm.item_id = i.id) AS comment_count
+FROM items i
+JOIN item_tree t ON t.id = i.id
+JOIN board_columns bc ON bc.id = i.column_id
+LEFT JOIN hierarchy_templates ht ON ht.is_active = 1
+LEFT JOIN hierarchy_levels hl ON hl.hierarchy_template_id = ht.id AND hl.depth = t.depth
+` -}}
+{{end}}
+
+{{define "INIT 03-seed"}}
+{{- $count := .DB.QueryVal `SELECT COUNT(*) FROM board_templates` | toInt64 -}}
+{{- if eq $count (toInt64 0) -}}
+  {{- /* Board Template 1: Standard Kanban */ -}}
+  {{- $bKanban := .DB.QueryVal `INSERT INTO board_templates (name, description, strict_progression) VALUES (?, ?, 0) RETURNING id` "Standard Kanban" "Flexible four-stage kanban workflow." -}}
+  {{- $kBacklog := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Backlog', 0, '#64748b', 0) RETURNING id` $bKanban -}}
+  {{- $kProg    := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'In Progress', 1, '#3b82f6', 0) RETURNING id` $bKanban -}}
+  {{- $kReview  := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Review', 2, '#f59e0b', 0) RETURNING id` $bKanban -}}
+  {{- $kDone    := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Done', 3, '#22c55e', 1) RETURNING id` $bKanban -}}
+  {{- $_ := .DB.Exec `INSERT INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?)` $bKanban $kBacklog $kProg $bKanban $kProg $kReview $bKanban $kReview $kDone $bKanban $kReview $kProg -}}
+
+  {{- /* Board Template 2: Strict Workflow */ -}}
+  {{- $bStrict := .DB.QueryVal `INSERT INTO board_templates (name, description, strict_progression) VALUES (?, ?, 1) RETURNING id` "Strict Workflow" "Enforced stage-gate progression from Triage to Shipped." -}}
+  {{- $sTriage := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Triage', 0, '#64748b', 0) RETURNING id` $bStrict -}}
+  {{- $sReady  := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Ready', 1, '#8b5cf6', 0) RETURNING id` $bStrict -}}
+  {{- $sBuild  := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Building', 2, '#3b82f6', 0) RETURNING id` $bStrict -}}
+  {{- $sQA     := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'QA', 3, '#f59e0b', 0) RETURNING id` $bStrict -}}
+  {{- $sShip   := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Shipped', 4, '#22c55e', 1) RETURNING id` $bStrict -}}
+  {{- $_ := .DB.Exec `INSERT INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?)` $bStrict $sTriage $sReady $bStrict $sReady $sBuild $bStrict $sBuild $sQA $bStrict $sQA $sShip $bStrict $sQA $sBuild -}}
+
+  {{- /* Board Template 3: Simple Checklist */ -}}
+  {{- $bSimple := .DB.QueryVal `INSERT INTO board_templates (name, description, strict_progression) VALUES (?, ?, 0) RETURNING id` "Simple Checklist" "Lightweight three-column checklist board." -}}
+  {{- $cTodo  := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'To Do', 0, '#64748b', 0) RETURNING id` $bSimple -}}
+  {{- $cDoing := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Doing', 1, '#3b82f6', 0) RETURNING id` $bSimple -}}
+  {{- $cDone  := .DB.QueryVal `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, 'Done', 2, '#22c55e', 1) RETURNING id` $bSimple -}}
+  {{- $_ := .DB.Exec `INSERT INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?), (?, ?, ?)` $bSimple $cTodo $cDoing $bSimple $cDoing $cDone -}}
+
+  {{- /* Hierarchy Template 1: Product Delivery (active, breakable) */ -}}
+  {{- $hProd := .DB.QueryVal `INSERT INTO hierarchy_templates (name, description, allow_break_hierarchy, is_active) VALUES (?, ?, 1, 1) RETURNING id` "Product Delivery" "Flexible Epic -> Story -> Task hierarchy with per-item board overrides allowed." -}}
+  {{- $_ := .DB.Exec `INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id) VALUES (?, 0, 'Workspace', ?), (?, 1, 'Epic', ?), (?, 2, 'Story', ?), (?, 3, 'Task', NULL)` $hProd $bKanban $hProd $bKanban $hProd $bSimple $hProd -}}
+
+  {{- /* Hierarchy Template 2: Strict Pipeline (locked hierarchy) */ -}}
+  {{- $hStrict := .DB.QueryVal `INSERT INTO hierarchy_templates (name, description, allow_break_hierarchy, is_active) VALUES (?, ?, 0, 0) RETURNING id` "Strict Pipeline" "Locked Portfolio -> Initiative -> Action Item hierarchy; per-item overrides disabled." -}}
+  {{- $_ := .DB.Exec `INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id) VALUES (?, 0, 'Portfolio', ?), (?, 1, 'Initiative', ?), (?, 2, 'Action Item', NULL)` $hStrict $bStrict $hStrict $bSimple $hStrict -}}
+{{- end -}}
+{{end}}
