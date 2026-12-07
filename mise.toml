@@ -1,3 +1,39 @@
 [tools]
-caddy = "latest"
-"github:infogulch/xtemplate" = "0.15.0"
+go = "1.26"
+"go:github.com/caddyserver/xcaddy/cmd/xcaddy" = "0.4.6"
+"github:infogulch/xtemplate" = "0.15.1"
+
+[env]
+_.path = "{{config_root}}/.bin"
+
+[hooks]
+postinstall = { task = "build-caddy" }
+
+[tasks.build-caddy]
+description = "Build Caddy with the xtemplate standard module via xcaddy"
+sources = ["mise.toml"]
+outputs = [".bin/caddy"]
+run = """
+mkdir -p .bin
+xcaddy build v2.11.9 \
+  --with github.com/infogulch/xtemplate/caddy/standard@v0.15.1 \
+  --output .bin/caddy
+"""
+
+[tasks.dev]
+description = "Run rtask locally via Caddy + xtemplate module"
+depends = ["build-caddy"]
+run = "caddy run --config Caddyfile"
+
+[tasks.check]
+description = "Run offline static template, route, and authz validation"
+run = "xtemplate check -f config.json"
+
+[tasks.test-e2e]
+description = "Run end-to-end test suite against Caddy + xtemplate"
+depends = ["build-caddy"]
+run = "python3 tests/e2e_test.py"
+
+[tasks.test]
+description = "Run static checks and end-to-end tests"
+depends = ["check", "test-e2e"]

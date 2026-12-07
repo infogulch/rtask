@@ -1,0 +1,43 @@
+# Default local development Caddyfile for rtask (embedded xtemplate Caddy module).
+#
+# Run (default dev identity: alice / admin at http://localhost:8080):
+#   mise run dev
+#   # or directly (when mise shims/env are active):
+#   caddy run
+#
+# Impersonate another user or role:
+#   RTASK_DEV_USER=bob RTASK_DEV_ROLES=member caddy run
+#   RTASK_DEV_USER=carol RTASK_DEV_ROLES=viewer caddy run
+{
+	admin off
+}
+
+http://127.0.0.1:{$RTASK_PORT:8080} {
+	request_header X-Remote-User {$RTASK_DEV_USER:alice}
+	request_header X-Remote-Roles {$RTASK_DEV_ROLES:admin}
+
+	xtemplate {
+		controller watchfs {
+			path templates
+			debounce 200ms
+		}
+		precompress gzip
+
+		plugin sql DB {
+			driver sqlite3
+			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+		}
+
+		plugin bus Bus {
+			buffer 32
+		}
+
+		plugin authz Authz {
+			user_header X-Remote-User
+			roles_header X-Remote-Roles
+			trusted_proxies 127.0.0.1 ::1
+			driver sqlite3
+			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+		}
+	}
+}

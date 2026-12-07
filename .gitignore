@@ -1,6 +1,9 @@
 # Local scratch & evaluation artifacts
 .scratch/
 
+# Custom Caddy binary built by mise/xcaddy
+.bin/
+
 # SQLite databases and WAL/SHM files
 *.sqlite
 *.sqlite-wal
