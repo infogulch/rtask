@@ -1,7 +1,7 @@
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-active-hierarchy" . -}}
 {{- $hier := .Vars.Get "activeHierarchy" -}}
-{{- $rootLvl := try .DB "QueryRow" `SELECT item_type_label, board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
+{{- $rootLvl := try .RDB "QueryRow" `SELECT item_type_label, board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
 {{- $btID := "" -}}
 {{- $rootLabel := "Workspace" -}}
 {{- if $rootLvl.OK -}}
@@ -11,7 +11,7 @@
   {{- end -}}
 {{- end -}}
 {{- if not $btID -}}
-  {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+  {{- $btID = .RDB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
 {{- end -}}
 {{template "page-head" (dict "Dot" . "Title" $rootLabel "SSEURL" "/events")}}
 <header class="workspace-header">
@@ -37,10 +37,10 @@
 {{- $q := .Query | default "" | trim -}}
 {{- $filterCol := .FilterCol | default "" | trim -}}
 {{- $canWrite := $d.Authz.Can "POST" "/items" -}}
-{{- $bt := $d.DB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
-{{- $cols := $d.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
-{{- $trans := $d.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
-{{- $items := $d.DB.QueryRows `
+{{- $bt := $d.RDB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
+{{- $cols := $d.RDB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
+{{- $trans := $d.RDB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
+{{- $items := $d.RDB.QueryRows `
   SELECT * FROM item_details
   WHERE parent_id IS CAST(NULLIF(?1, '') AS INTEGER)
     AND (?2 = '' OR column_id = CAST(?2 AS INTEGER))
@@ -191,7 +191,7 @@
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-active-hierarchy" . -}}
 {{- $hier := .Vars.Get "activeHierarchy" -}}
-{{- $rootLvl := try .DB "QueryRow" `SELECT board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
+{{- $rootLvl := try .RDB "QueryRow" `SELECT board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hier.id -}}
 {{- $btID := "" -}}
 {{- if $rootLvl.OK -}}
   {{- if $rootLvl.Value.board_template_id -}}
@@ -199,7 +199,7 @@
   {{- end -}}
 {{- end -}}
 {{- if not $btID -}}
-  {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+  {{- $btID = .RDB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
 {{- end -}}
 {{template "kanban-board" (dict "Dot" . "ParentID" "" "BoardTemplateID" $btID "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
 {{end}}

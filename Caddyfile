@@ -25,7 +25,13 @@ http://127.0.0.1:{$RTASK_PORT:8080} {
 
 		plugin sql DB {
 			driver sqlite3
-			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+			connstr "file:./rtask.sqlite?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+			max_open_conns 1
+		}
+
+		plugin sql RDB {
+			driver sqlite3
+			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
 		}
 
 		plugin bus Bus {
@@ -37,7 +43,7 @@ http://127.0.0.1:{$RTASK_PORT:8080} {
 			roles_header X-Remote-Roles
 			trusted_proxies 127.0.0.1 ::1
 			driver sqlite3
-			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+			connstr "file:./rtask.sqlite?_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
 		}
 	}
 }

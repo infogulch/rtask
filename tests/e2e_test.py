@@ -19,6 +19,7 @@ Exercises:
   8. Server log hygiene: ZERO WARN or ERROR lines during happy-path flows.
 """
 
+import concurrent.futures
 import http.client
 import json
 import os
@@ -65,9 +66,13 @@ class RtaskServer:
         self.base = f"http://127.0.0.1:{port}"
         self.db_path = os.path.join(tmpdir, "rtask.sqlite")
         self.log_path = os.path.join(tmpdir, "server.log")
-        dsn = (
+        write_dsn = (
             f"file:{self.db_path}"
-            "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+            "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+        )
+        read_dsn = (
+            f"file:{self.db_path}"
+            "?_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
         )
         templates_dir = os.path.join(ROOT, "templates")
         caddyfile = f"""{{
@@ -84,7 +89,13 @@ http://127.0.0.1:{port} {{
 
 \t\tplugin sql DB {{
 \t\t\tdriver sqlite3
-\t\t\tconnstr "{dsn}"
+\t\t\tconnstr "{write_dsn}"
+\t\t\tmax_open_conns 1
+\t\t}}
+
+\t\tplugin sql RDB {{
+\t\t\tdriver sqlite3
+\t\t\tconnstr "{read_dsn}"
 \t\t}}
 
 \t\tplugin bus Bus {{
@@ -96,7 +107,7 @@ http://127.0.0.1:{port} {{
 \t\t\troles_header X-Remote-Roles
 \t\t\ttrusted_proxies 127.0.0.1 ::1
 \t\t\tdriver sqlite3
-\t\t\tconnstr "{dsn}"
+\t\t\tconnstr "{read_dsn}"
 \t\t}}
 \t}}
 }}
@@ -641,6 +652,24 @@ def run_suite():
                 lambda: srv.req("POST", f"/items/{alpha_id}/description", {**BOB, **HX}, {"description": "Live desc via SSE"}),
                 expected_kind="description",
             )
+
+            # 12b. Concurrent writes (serialized on DB max_open_conns=1) + concurrent reads (parallel on RDB)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+                write_futs = [
+                    pool.submit(srv.req, "POST", "/items", {**BOB, **HX}, {"title": f"Concurrent {i}"})
+                    for i in range(10)
+                ]
+                read_futs = [
+                    pool.submit(srv.req, "GET", "/", CAROL)
+                    for _ in range(10)
+                ]
+                for f in write_futs + read_futs:
+                    st, _, _ = f.result()
+                    assert st == 200, f"concurrent request failed with status {st}"
+            st, _, body = srv.req("GET", "/", CAROL)
+            assert st == 200
+            for i in range(10):
+                assert f"Concurrent {i}" in body, f"missing Concurrent {i} after parallel writes"
 
             # 13. Delete item (cascades cleanly)
             st, hdrs, _ = srv.req("DELETE", f"/items/{beta_id}", {**BOB, **HX})

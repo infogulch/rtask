@@ -375,7 +375,7 @@
   "query SELECT 1 FROM comments WHERE id = ? AND author = ?"
   "params id user"
 -}}
-{{- $r := try .DB "QueryRow" `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` (.Req.PathValue "id") -}}
+{{- $r := try .RDB "QueryRow" `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
   {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Comment not found.")}}
 {{- end -}}
@@ -408,11 +408,11 @@
 
 {{- $_ := .DB.Exec `UPDATE comments SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $body $c.id -}}
 {{- $_ := .DB.Commit -}}
-{{- $itemRow := .DB.QueryRow `SELECT parent_id FROM items WHERE id = ?` $c.item_id -}}
+{{- $itemRow := .RDB.QueryRow `SELECT parent_id FROM items WHERE id = ?` $c.item_id -}}
 {{- template "publish-item-events" (dict "Dot" . "ItemID" $c.item_id "ParentID" $itemRow.parent_id "Kind" "comments") -}}
 
 {{- if $isHX -}}
-  {{- $updated := .DB.QueryRow `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` $c.id -}}
+  {{- $updated := .RDB.QueryRow `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` $c.id -}}
   {{template "comment-card" (dict "Dot" . "Comment" $updated "Edit" false)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Comment updated.")}}
 {{- else -}}
@@ -430,7 +430,7 @@
 {{- $c := $r.Value -}}
 {{- $_ := .DB.Exec `DELETE FROM comments WHERE id = ?` $c.id -}}
 {{- $_ := .DB.Commit -}}
-{{- $itemRow := .DB.QueryRow `SELECT * FROM item_details WHERE id = ?` $c.item_id -}}
+{{- $itemRow := .RDB.QueryRow `SELECT * FROM item_details WHERE id = ?` $c.item_id -}}
 {{- template "publish-item-events" (dict "Dot" . "ItemID" $c.item_id "ParentID" $itemRow.parent_id "Kind" "comments") -}}
 
 {{- if $isHX -}}

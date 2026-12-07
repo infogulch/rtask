@@ -10,7 +10,7 @@
   {{- $item := .Item -}}
   {{- $hier := .Hier -}}
   {{- $canWrite := $d.Authz.Can "POST" "/items" -}}
-  {{- $ancestors := $d.DB.QueryRows `
+  {{- $ancestors := $d.RDB.QueryRows `
     WITH RECURSIVE anc(id, parent_id, title, lvl) AS (
       SELECT id, parent_id, title, 0 FROM items WHERE id = ?
       UNION ALL
@@ -20,11 +20,11 @@
     )
     SELECT id, title FROM anc WHERE lvl > 0 ORDER BY lvl DESC
   ` $item.id -}}
-  {{- $siblingCols := $d.DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id -}}
-  {{- $allBoards := $d.DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` -}}
+  {{- $siblingCols := $d.RDB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id -}}
+  {{- $allBoards := $d.RDB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` -}}
   {{- $effBoardName := "" -}}
   {{- if $item.effective_board_template_id -}}
-    {{- $r := try $d.DB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}
+    {{- $r := try $d.RDB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}
     {{- if $r.OK}}{{$effBoardName = printf "%v" $r.Value}}{{end -}}
   {{- end -}}
   <header id="item-header" class="item-header"
@@ -207,7 +207,7 @@
     {{- if $item.effective_board_template_id}}
     {{template "kanban-board" (dict "Dot" $d "ParentID" (printf "%v" $item.id) "BoardTemplateID" $item.effective_board_template_id "Query" .Query "FilterCol" .FilterCol)}}
     {{- else if and $canWrite (eq (toInt64 $hier.allow_break_hierarchy) (toInt64 1))}}
-    {{- $defaultBoard := $d.DB.QueryRow `SELECT id, name FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+    {{- $defaultBoard := $d.RDB.QueryRow `SELECT id, name FROM board_templates ORDER BY id ASC LIMIT 1` -}}
     <div class="leaf-board-prompt">
       <span class="muted small">Need sub-tasks for this item? Turn it into a recursive kanban board.</span>
       <form method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph" class="inline-form">
@@ -223,7 +223,7 @@
   {{block "item-comments-section" (dict "Dot" . "Item" $item)}}
   {{- $d := .Dot -}}
   {{- $item := .Item -}}
-  {{- $comments := $d.DB.QueryRows `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE item_id = ? ORDER BY created_at ASC, id ASC` $item.id | collect -}}
+  {{- $comments := $d.RDB.QueryRows `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE item_id = ? ORDER BY created_at ASC, id ASC` $item.id | collect -}}
   {{- $canComment := $d.Authz.Can "POST" (printf "/items/%v/comments" $item.id) -}}
   <section id="comments-section" class="panel comments-panel"
            hx-get="/items/{{$item.id}}/comments"

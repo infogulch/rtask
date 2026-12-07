@@ -28,12 +28,16 @@
 {{end}}
 
 {{define "load-active-hierarchy"}}
-{{- $h := .DB.QueryRow `SELECT id, name, description, allow_break_hierarchy FROM hierarchy_templates WHERE is_active = 1 LIMIT 1` -}}
+{{- $db := .RDB -}}
+{{- if ne .Req.Method "GET" -}}{{- $db = .DB -}}{{- end -}}
+{{- $h := $db.QueryRow `SELECT id, name, description, allow_break_hierarchy FROM hierarchy_templates WHERE is_active = 1 LIMIT 1` -}}
 {{- .Vars.Set "activeHierarchy" $h -}}
 {{end}}
 
 {{define "load-item"}}
-{{- $r := try .DB "QueryRow" `SELECT * FROM item_details WHERE id = ?` (.Req.PathValue "id") -}}
+{{- $db := .RDB -}}
+{{- if ne .Req.Method "GET" -}}{{- $db = .DB -}}{{- end -}}
+{{- $r := try $db "QueryRow" `SELECT * FROM item_details WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
   {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Item not found.")}}
 {{- end -}}
