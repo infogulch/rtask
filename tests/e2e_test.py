@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive end-to-end test suite for rtask on xtemplate v0.15.0.
+"""Comprehensive end-to-end test suite for rtask on Caddy + xtemplate v0.15.1.
 
 Exercises:
   1. Static assets (public access, SRI hashes in HTML, gzip precompression)
@@ -14,15 +14,16 @@ Exercises:
   6. Multi-user dotauthz roles (anonymous 401, no-role 403, viewer read-only/403,
      member writes + own-comment edit/delete + 403 on others' comments & admin
      routes, admin full access)
-  7. Live sync via dotbus + SSE (open SSE streams on /events and /items/{id}/events,
-     trigger mutations, verify live event delivery; 406 without text/event-stream)
-  8. Server log hygiene: ZERO level=WARN or level=ERROR lines during happy-path flows.
+  7. Live sync via dotbus + hx-sse (open SSE streams on /events and /items/{id}/events,
+     trigger mutations, verify named SSE event delivery; 406 without text/event-stream)
+  8. Server log hygiene: ZERO WARN or ERROR lines during happy-path flows.
 """
 
 import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -64,24 +65,54 @@ class RtaskServer:
         self.base = f"http://127.0.0.1:{port}"
         self.db_path = os.path.join(tmpdir, "rtask.sqlite")
         self.log_path = os.path.join(tmpdir, "server.log")
-        cfg = json.load(open(os.path.join(ROOT, "config.json"), "r", encoding="utf-8"))
         dsn = (
             f"file:{self.db_path}"
             "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
         )
-        cfg["listen"] = f"127.0.0.1:{port}"
-        cfg["log_level"] = -2
-        cfg["controller"] = {"type": "os", "path": os.path.join(ROOT, "templates")}
-        for p in cfg["plugins"]:
-            if "connstr" in p:
-                p["connstr"] = dsn
-        self.cfg_path = os.path.join(tmpdir, "config.json")
+        templates_dir = os.path.join(ROOT, "templates")
+        caddyfile = f"""{{
+\tadmin off
+\tpersist_config off
+}}
+
+http://127.0.0.1:{port} {{
+\txtemplate {{
+\t\tcontroller os {{
+\t\t\tpath "{templates_dir}"
+\t\t}}
+\t\tprecompress gzip
+
+\t\tplugin sql DB {{
+\t\t\tdriver sqlite3
+\t\t\tconnstr "{dsn}"
+\t\t}}
+
+\t\tplugin bus Bus {{
+\t\t\tbuffer 32
+\t\t}}
+
+\t\tplugin authz Authz {{
+\t\t\tuser_header X-Remote-User
+\t\t\troles_header X-Remote-Roles
+\t\t\ttrusted_proxies 127.0.0.1 ::1
+\t\t\tdriver sqlite3
+\t\t\tconnstr "{dsn}"
+\t\t}}
+\t}}
+}}
+"""
+        self.cfg_path = os.path.join(tmpdir, "Caddyfile")
         with open(self.cfg_path, "w", encoding="utf-8") as f:
-            json.dump(cfg, f)
+            f.write(caddyfile)
         self.log_f = open(self.log_path, "w", encoding="utf-8")
+        caddy_bin = os.path.join(ROOT, ".bin", "caddy")
+        if not os.path.isfile(caddy_bin):
+            caddy_bin = shutil.which("caddy") or "caddy"
+        env = {**os.environ, "XDG_DATA_HOME": tmpdir, "XDG_CONFIG_HOME": tmpdir}
         self.proc = subprocess.Popen(
-            ["mise", "exec", "--", "xtemplate", "-f", self.cfg_path],
+            [caddy_bin, "run", "--config", self.cfg_path],
             cwd=ROOT,
+            env=env,
             stdout=self.log_f,
             stderr=subprocess.STDOUT,
         )
@@ -91,13 +122,13 @@ class RtaskServer:
         for _ in range(80):
             if self.proc.poll() is not None:
                 self.log_f.flush()
-                raise RuntimeError(f"xtemplate exited early:\n{open(self.log_path).read()}")
+                raise RuntimeError(f"caddy exited early:\n{open(self.log_path).read()}")
             try:
                 urllib.request.urlopen(f"{self.base}/assets/app.css", timeout=1).read()
                 return
             except Exception:
                 time.sleep(0.08)
-        raise TimeoutError("xtemplate did not become ready in time")
+        raise TimeoutError("caddy did not become ready in time")
 
     def req(self, method, path, headers=None, form=None):
         h = dict(headers or {})
@@ -186,7 +217,7 @@ def test_sse_stream(port, path, headers, trigger_fn, expected_kind):
                     events.append((event_name, data))
                     if event_name == "connected":
                         connected.set()
-                    elif event_name == "update":
+                    elif event_name == expected_kind:
                         got_update.set()
                         break
         except Exception as e:
@@ -200,12 +231,10 @@ def test_sse_stream(port, path, headers, trigger_fn, expected_kind):
     assert connected.wait(3.0), f"SSE {path} did not send connected event; errors={errors}"
     assert not errors, f"SSE {path} error: {errors}"
     trigger_fn()
-    assert got_update.wait(3.0), f"SSE {path} did not receive update event; events={events}"
+    assert got_update.wait(3.0), f"SSE {path} did not receive {expected_kind!r} event; events={events}"
     t.join(timeout=2.0)
-    updates = [d for ev, d in events if ev == "update"]
-    assert updates, f"no update events recorded on {path}"
-    payload = json.loads(updates[0])
-    assert payload.get("kind") == expected_kind, f"expected kind={expected_kind}, got {payload}"
+    matched = [d for ev, d in events if ev == expected_kind]
+    assert matched, f"no {expected_kind!r} events recorded on {path}: {events}"
 
 
 def run_suite():
@@ -235,10 +264,13 @@ def run_suite():
             st, _, _ = srv.req("GET", "/events", ALICE)
             assert st == 406, f"SSE without Accept text/event-stream: expected 406, got {st}"
 
-            # 3. Root page as admin + SRI check
+            # 3. Root page as admin + SRI & hx-sse check
             st, _, body = srv.req("GET", "/", ALICE)
             assert st == 200
             assert 'integrity="sha' in body and "/assets/htmx.min.js?hash=" in body
+            assert "/assets/hx-sse.min.js?hash=" in body
+            assert 'hx-sse:connect="/events"' in body
+            assert 'hx-trigger="board from:body delay:120ms"' in body
             assert "Standard Kanban" in body and "Product Delivery" in body
             root_cols = extract_column_ids(body)
             assert set(root_cols.keys()) == {"Backlog", "In Progress", "Review", "Done"}
@@ -617,18 +649,32 @@ def run_suite():
         finally:
             logs = srv.stop()
 
-        # 14. Assert ZERO WARN / ERROR lines in xtemplate server logs
-        bad_lines = [
-            line for line in logs.splitlines()
-            if "level=WARN" in line or "level=ERROR" in line
-        ]
+        # 14. Assert ZERO WARN / ERROR lines in Caddy / xtemplate server logs
+        benign_caddy_warns = {
+            "admin endpoint disabled",
+            "HTTP/2 skipped because it requires TLS",
+            "HTTP/3 skipped because it requires TLS",
+            "exiting; byeee!! 👋",
+        }
+        bad_lines = []
+        for line in logs.splitlines():
+            if "level=WARN" in line or "level=ERROR" in line:
+                bad_lines.append(line)
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            lvl = str(rec.get("level", "")).lower()
+            if lvl in ("warn", "error") and rec.get("msg") not in benign_caddy_warns:
+                bad_lines.append(line)
         if bad_lines:
             print("UNEXPECTED WARN/ERROR LOG LINES:", file=sys.stderr)
             for l in bad_lines:
                 print(" ", l, file=sys.stderr)
             sys.exit(1)
 
-        print("ALL E2E TESTS PASSED (0 WARN / 0 ERROR lines in xtemplate server logs)!")
+        print("ALL E2E TESTS PASSED (0 WARN / 0 ERROR lines in Caddy + xtemplate server logs)!")
 
 
 if __name__ == "__main__":

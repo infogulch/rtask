@@ -1,6 +1,6 @@
 # rtask
 
-A recursive kanban task and issue manager built purely with [`xtemplate`](https://github.com/infogulch/xtemplate) (`v0.15.0`), SQLite, and [HTMX 4](https://four.htmx.org) (`4.0.2`)—with zero custom Go code.
+A recursive kanban task and issue manager built purely with [`xtemplate`](https://github.com/infogulch/xtemplate) (`v0.15.1` Caddy module), SQLite, and [HTMX 4](https://four.htmx.org) (`4.0.2` + `hx-sse`)—with zero custom Go code.
 
 Every item is a hybrid issue page (breadcrumbs, editable Markdown description, chronological Markdown comments) and an optional kanban board for its children, recursively to any depth.
 
@@ -11,58 +11,48 @@ Every item is a hybrid issue page (breadcrumbs, editable Markdown description, c
 - **Custom hierarchy templates:** Define depth-to-board mappings (item type label + default child board template per depth) and per-hierarchy `allow_break_hierarchy` policy.
 - **Break-hierarchy overrides:** When allowed, enable/disable child boards or switch board templates per item (automatically migrating existing children to valid columns) and reset back to inherited defaults. Disallowed overrides return `403`.
 - **Dual HTMX 4 / plain-HTML UX:** `HX-Request` mutations return `outerMorph`-ready partials plus `<hx-partial>` toast notifications; plain form submissions return `303` redirects. Includes drag-and-drop between columns and within-column card reordering, plus live search/filter.
-- **Live multi-tab sync:** Server-Sent Events (`SSE /events`, `SSE /items/{id}/events`) backed by `dotbus`, publishing updates after commit.
+- **Live multi-tab sync:** Server-Sent Events (`SSE /events`, `SSE /items/{id}/events`) backed by `dotbus` and HTMX 4's `hx-sse` extension—no custom SSE JavaScript.
 - **Fail-closed multi-user AuthZ:** `dotauthz` with `admin > member > viewer` role hierarchy, row-level comment ownership (`author` or `admin`), and production Caddy + `caddy-security` GitHub OAuth2 config.
 
 ## Quick start (local dev)
 
-### 1. Install `xtemplate` via `mise`
+### 1. Install tools & build Caddy with `xtemplate` via `mise`
 
 ```shell
 mise trust
 mise install
 ```
 
+`mise install` installs Go, `xcaddy`, and `xtemplate` (`v0.15.1`), then automatically runs `build-caddy` to compile `.bin/caddy` with `github.com/infogulch/xtemplate/caddy/standard@v0.15.1` and adds `.bin` to `PATH`.
+
 ### 2. Run `rtask`
 
 ```shell
-mise exec -- xtemplate -f config.json
+mise run dev
+# or directly (when mise is activated):
+caddy run
 ```
 
-`rtask` listens on `127.0.0.1:8080` with live template reload (`watchfs`), SQLite (`./rtask.sqlite`), and `dotauthz` trusting loopback proxy headers (`X-Remote-User`, `X-Remote-Roles`).
+Open `http://127.0.0.1:8080`. The default [`Caddyfile`](Caddyfile) runs `xtemplate` embedded in Caddy with live template reload (`watchfs`), SQLite (`./rtask.sqlite`), and a zero-friction dev identity (`alice` / `admin`).
 
-### 3. Open in your browser (zero-friction dev identity)
+Impersonate a different user or role:
 
-Because `dotauthz` is fail-closed, unauthenticated requests receive `401 Unauthorized`. For local development without GitHub OAuth secrets, pick any of these options:
+```shell
+RTASK_DEV_USER=bob RTASK_DEV_ROLES=member caddy run
+RTASK_DEV_USER=carol RTASK_DEV_ROLES=viewer caddy run
+```
 
-- **Option A — Dev Caddy proxy (recommended):**
-  ```shell
-  # Default: alice (admin) on http://localhost:8081
-  caddy run --config deploy/Caddyfile.dev
+## Production deployment (Caddy + `caddy-security` + `xtemplate`)
 
-  # Test as member or viewer:
-  RTASK_DEV_USER=bob RTASK_DEV_ROLES=member caddy run --config deploy/Caddyfile.dev
-  RTASK_DEV_USER=carol RTASK_DEV_ROLES=viewer caddy run --config deploy/Caddyfile.dev
-  ```
-- **Option B — Direct `curl` / browser header extension:**
-  Send `X-Remote-User: alice` and `X-Remote-Roles: admin` to `http://127.0.0.1:8080`:
-  ```shell
-  curl -H "X-Remote-User: alice" -H "X-Remote-Roles: admin" http://127.0.0.1:8080/
-  ```
-
-## Production deployment (Caddy + `caddy-security`)
-
-See [`deploy/Caddyfile`](deploy/Caddyfile) for a production configuration using Caddy with [`caddy-security`](https://github.com/greenpau/caddy-security) and GitHub OAuth2 (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `JWT_SHARED_KEY`), stripping untrusted client headers and injecting `X-Remote-User` / `X-Remote-Roles` for `dotauthz`.
+See [`deploy/Caddyfile`](deploy/Caddyfile) for a single-process production Caddy configuration combining `xtemplate` with [`caddy-security`](https://github.com/greenpau/caddy-security) and GitHub OAuth2 (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `JWT_SHARED_KEY`), stripping untrusted client headers before `authorize` and `xtemplate`.
 
 ## Validation & testing
 
 ```shell
-# 1. Offline static template, route, dot-chain, and authz coverage check
-mise exec -- xtemplate check -f config.json
+# Run everything (offline static check + full E2E suite against Caddy + xtemplate)
+mise run test
 
-# 2. Full end-to-end test suite (features, authz, SSE live sync, log cleanliness)
-python3 tests/e2e_test.py
-
-# 3. LSP smoke test against rtask templates
-python3 tests/lsp_smoke_test.py
+# Or individually:
+mise run check     # xtemplate check -f config.json
+mise run test-e2e  # python3 tests/e2e_test.py
 ```
