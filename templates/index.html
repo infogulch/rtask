@@ -30,7 +30,162 @@
     <a href="/templates" class="btn btn-sm">Board &amp; Hierarchy Templates</a>
   </div>
 </header>
-{{template "kanban-board" (dict "Dot" . "ParentID" "" "BoardTemplateID" $btID "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
+{{block "kanban-board" (dict "Dot" . "ParentID" "" "BoardTemplateID" $btID "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
+{{- $d := .Dot -}}
+{{- $parentID := .ParentID | default "" -}}
+{{- $btID := .BoardTemplateID -}}
+{{- $q := .Query | default "" | trim -}}
+{{- $filterCol := .FilterCol | default "" | trim -}}
+{{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+{{- $bt := $d.DB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
+{{- $cols := $d.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
+{{- $trans := $d.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
+{{- $like := printf "%%%s%%" $q -}}
+{{- $items := $d.DB.QueryRows `
+  SELECT * FROM item_details
+  WHERE parent_id IS CAST(NULLIF(?, '') AS INTEGER)
+    AND (? = '' OR column_id = CAST(? AS INTEGER))
+    AND (? = '' OR title LIKE ? OR description LIKE ?)
+  ORDER BY position ASC, id ASC
+` $parentID $filterCol $filterCol $q $like $like | collect -}}
+{{- $boardURL := "/board" -}}
+{{- $pageURL := "/" -}}
+{{- if $parentID -}}
+  {{- $boardURL = printf "/items/%v/board" $parentID -}}
+  {{- $pageURL = printf "/items/%v" $parentID -}}
+{{- end -}}
+<section id="board-area"
+         class="board-area"
+         {{- if not $parentID}}
+         hx-get="/board"
+         hx-include="find .board-filter"
+         hx-trigger="board from:body delay:120ms"
+         hx-target="#board-area"
+         hx-swap="outerMorph"
+         {{- end}}
+         data-board-url="{{$boardURL}}"
+         data-strict="{{$bt.strict_progression}}"
+         data-transitions="{{$trans | toJSON}}">
+  <div class="board-toolbar">
+    <div class="board-meta">
+      <span class="pill pill-board">{{$bt.name}}</span>
+      {{- if eq (toInt64 $bt.strict_progression) (toInt64 1)}}
+      <span class="pill pill-strict" title="Only allowed column transitions can be performed">Strict workflow</span>
+      {{- end}}
+      <span class="muted small">{{len $items}} item{{if ne (len $items) 1}}s{{end}}</span>
+    </div>
+    <form class="board-filter" method="GET" action="{{$pageURL}}"
+          hx-get="{{$boardURL}}" hx-target="#board-area" hx-swap="outerMorph"
+          hx-trigger="submit, input changed delay:200ms from:find input[name=q], change from:find select[name=col]">
+      <input type="search" name="q" value="{{$q}}" placeholder="Filter items…" aria-label="Search items" class="input input-sm">
+      <select name="col" aria-label="Filter by column" class="input input-sm">
+        <option value="">All columns</option>
+        {{- range $cols}}
+        <option value="{{.id}}"{{if eq (printf "%v" .id) $filterCol}} selected{{end}}>{{.name}}</option>
+        {{- end}}
+      </select>
+      <button type="submit" class="btn btn-sm">Filter</button>
+      {{- if or (ne $q "") (ne $filterCol "")}}
+      <a href="{{$pageURL}}" class="btn btn-sm btn-ghost"
+         hx-get="{{$boardURL}}" hx-target="#board-area" hx-swap="outerMorph">Clear</a>
+      {{- end}}
+    </form>
+  </div>
+
+  <div class="kanban-columns">
+    {{- range $col := $cols}}
+    {{- $colIDStr := printf "%v" $col.id}}
+    {{- $colItems := list}}
+    {{- range $it := $items}}
+      {{- if eq (printf "%v" $it.column_id) $colIDStr}}
+        {{- $colItems = $colItems | append $it}}
+      {{- end}}
+    {{- end}}
+    <div class="kanban-col" data-column-id="{{$col.id}}">
+      <div class="kanban-col-head">
+        <span class="col-dot" style="background-color: {{$col.color}}"></span>
+        <h3 class="col-title">{{$col.name}}</h3>
+        {{- if eq (toInt64 $col.is_done) (toInt64 1)}}
+        <span class="col-done-tag">Done</span>
+        {{- end}}
+        <span class="col-count">{{len $colItems}}</span>
+      </div>
+
+      <div class="kanban-cards" data-column-id="{{$col.id}}" data-dropzone="true">
+        {{- range $idx, $it := $colItems}}
+        <article class="kanban-card"
+                 id="card-{{$it.id}}"
+                 data-item-id="{{$it.id}}"
+                 data-column-id="{{$it.column_id}}"
+                 data-position="{{$idx}}"
+                 draggable="{{if $canWrite}}true{{else}}false{{end}}">
+          <div class="card-top">
+            <span class="type-pill">{{$it.item_type_label}}</span>
+            <span class="card-id">#{{$it.id}}</span>
+          </div>
+          <a class="card-title" href="/items/{{$it.id}}">{{$it.title}}</a>
+          <div class="card-foot">
+            <span class="card-author">@{{$it.created_by}}</span>
+            <div class="card-badges">
+              {{- if $it.effective_board_template_id}}
+              <span class="mini-badge mini-board" title="Has child board">⊞ {{$it.child_done_count}}/{{$it.child_count}}</span>
+              {{- else if gt (toInt64 $it.child_count) (toInt64 0)}}
+              <span class="mini-badge" title="Child items">{{$it.child_count}} sub</span>
+              {{- end}}
+              {{- if gt (toInt64 $it.comment_count) (toInt64 0)}}
+              <span class="mini-badge" title="Comments">💬 {{$it.comment_count}}</span>
+              {{- end}}
+            </div>
+          </div>
+          {{- if $canWrite}}
+          <details class="card-quick-move">
+            <summary class="card-quick-btn" title="Move or reorder">⋯</summary>
+            <div class="card-quick-menu">
+              {{- if gt $idx 0}}
+              <form method="POST" action="/items/{{$it.id}}/move" hx-post="/items/{{$it.id}}/move" hx-target="#board-area" hx-swap="outerMorph">
+                <input type="hidden" name="column_id" value="{{$col.id}}">
+                <input type="hidden" name="position" value="{{sub $idx 1}}">
+                <button type="submit" class="btn-menu">↑ Move up</button>
+              </form>
+              {{- end}}
+              {{- if lt (add $idx 1) (len $colItems)}}
+              <form method="POST" action="/items/{{$it.id}}/move" hx-post="/items/{{$it.id}}/move" hx-target="#board-area" hx-swap="outerMorph">
+                <input type="hidden" name="column_id" value="{{$col.id}}">
+                <input type="hidden" name="position" value="{{add $idx 1}}">
+                <button type="submit" class="btn-menu">↓ Move down</button>
+              </form>
+              {{- end}}
+              <form method="POST" action="/items/{{$it.id}}/move" hx-post="/items/{{$it.id}}/move" hx-target="#board-area" hx-swap="outerMorph" class="move-col-form">
+                <select name="column_id" class="input input-xs" aria-label="Move to column">
+                  {{- range $targetCol := $cols}}
+                  <option value="{{$targetCol.id}}"{{if eq (printf "%v" $targetCol.id) $colIDStr}} selected{{end}}>{{$targetCol.name}}</option>
+                  {{- end}}
+                </select>
+                <input type="hidden" name="position" value="999999">
+                <button type="submit" class="btn btn-xs">Move</button>
+              </form>
+            </div>
+          </details>
+          {{- end}}
+        </article>
+        {{- else}}
+        <p class="col-empty">No items</p>
+        {{- end}}
+      </div>
+
+      {{- if $canWrite}}
+      <form class="col-add-form" method="POST" action="/items" hx-post="/items" hx-target="#board-area" hx-swap="outerMorph">
+        {{- if $parentID}}<input type="hidden" name="parent_id" value="{{$parentID}}">{{end}}
+        <input type="hidden" name="column_id" value="{{$col.id}}">
+        <input type="text" name="title" placeholder="+ Add item…" required class="input input-sm" autocomplete="off">
+        <button type="submit" class="btn btn-sm btn-primary">Add</button>
+      </form>
+      {{- end}}
+    </div>
+    {{- end}}
+  </div>
+</section>
+{{end}}
 {{template "page-foot" .}}
 
 {{define "GET /board"}}

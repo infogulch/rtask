@@ -11,11 +11,7 @@
     </div>
   </header>
 
-  {{template "templates-studio-body" .}}
-</div>
-{{template "page-foot" .}}
-
-{{define "templates-studio-body"}}
+  {{block "templates-studio-body" .}}
 {{- $isAdmin := .Authz.Can "POST" "/templates/boards" -}}
 {{- $boards := .DB.QueryRows `SELECT id, name, description, strict_progression FROM board_templates ORDER BY id ASC` | collect -}}
 {{- $hierarchies := .DB.QueryRows `SELECT id, name, description, allow_break_hierarchy, is_active FROM hierarchy_templates ORDER BY is_active DESC, id ASC` | collect -}}
@@ -327,3 +323,5 @@
   </section>
 </div>
 {{end}}
+</div>
+{{template "page-foot" .}}

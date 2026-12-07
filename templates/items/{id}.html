@@ -5,9 +5,298 @@
 {{- $item := .Vars.Get "item" -}}
 {{template "page-head" (dict "Dot" . "Title" $item.title "SSEURL" (printf "/items/%v/events" $item.id))}}
 <div class="item-page">
-  {{template "item-header-section" (dict "Dot" . "Item" $item "Hier" $hier)}}
-  {{template "item-description-section" (dict "Dot" . "Item" $item "Edit" (eq (.Req.FormValue "edit_desc") "1"))}}
-  {{template "item-child-board-wrapper" (dict "Dot" . "Item" $item "Hier" $hier "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
-  {{template "item-comments-section" (dict "Dot" . "Item" $item)}}
+  {{block "item-header-section" (dict "Dot" . "Item" $item "Hier" $hier)}}
+  {{- $d := .Dot -}}
+  {{- $item := .Item -}}
+  {{- $hier := .Hier -}}
+  {{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+  {{- $ancestors := $d.DB.QueryRows `
+    WITH RECURSIVE anc(id, parent_id, title, lvl) AS (
+      SELECT id, parent_id, title, 0 FROM items WHERE id = ?
+      UNION ALL
+      SELECT i.id, i.parent_id, i.title, a.lvl + 1
+      FROM items i
+      JOIN anc a ON i.id = a.parent_id
+    )
+    SELECT id, title FROM anc WHERE lvl > 0 ORDER BY lvl DESC
+  ` $item.id | collect -}}
+  {{- $siblingCols := $d.DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id | collect -}}
+  {{- $allBoards := $d.DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` | collect -}}
+  {{- $effBoardName := "" -}}
+  {{- if $item.effective_board_template_id -}}
+    {{- $r := try $d.DB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}
+    {{- if $r.OK}}{{$effBoardName = printf "%v" $r.Value}}{{end -}}
+  {{- end -}}
+  <header id="item-header" class="item-header"
+          hx-get="/items/{{$item.id}}/header"
+          hx-trigger="item from:body delay:120ms, board from:body delay:120ms"
+          hx-target="#item-header"
+          hx-swap="outerMorph">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <a href="/">Root</a>
+      {{- range $ancestors}}
+      <span class="crumb-sep">/</span>
+      <a href="/items/{{.id}}">{{.title}}</a>
+      {{- end}}
+      <span class="crumb-sep">/</span>
+      <span class="crumb-current">{{$item.title}}</span>
+    </nav>
+
+    <div class="item-title-row">
+      <div class="item-title-main">
+        <div class="item-meta-pills">
+          <span class="type-pill">{{$item.item_type_label}}</span>
+          <span class="item-id-label">#{{$item.id}}</span>
+          <span class="status-badge" style="--col-color: {{$item.column_color}}">
+            <span class="col-dot" style="background-color: {{$item.column_color}}"></span>
+            {{$item.column_name}}
+          </span>
+          <span class="muted small">by @{{$item.created_by}} · {{humanize "time" $item.created_at}}</span>
+        </div>
+        <h1 class="item-heading">{{$item.title}}</h1>
+      </div>
+
+      {{- if $canWrite}}
+      <div class="item-header-actions">
+        <details class="inline-popover">
+          <summary class="btn btn-sm">Edit title</summary>
+          <form class="popover-form" method="POST" action="/items/{{$item.id}}" hx-post="/items/{{$item.id}}" hx-target="#item-header" hx-swap="outerMorph">
+            <input type="text" name="title" value="{{$item.title}}" required class="input input-sm">
+            <button type="submit" class="btn btn-sm btn-primary">Save</button>
+          </form>
+        </details>
+
+        <form class="inline-form" method="POST" action="/items/{{$item.id}}/move" hx-post="/items/{{$item.id}}/move" hx-target="#item-header" hx-swap="outerMorph">
+          <input type="hidden" name="from_page" value="item">
+          <input type="hidden" name="position" value="999999">
+          <select name="column_id" class="input input-sm" aria-label="Move to status">
+            {{- range $siblingCols}}
+            <option value="{{.id}}"{{if eq (printf "%v" .id) (printf "%v" $item.column_id)}} selected{{end}}>{{.name}}</option>
+            {{- end}}
+          </select>
+          <button type="submit" class="btn btn-sm">Set status</button>
+        </form>
+
+        <form method="POST" action="/items/{{$item.id}}/delete"
+              onsubmit="return confirm('Delete this item and all nested children?')">
+          <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+        </form>
+      </div>
+      {{- end}}
+    </div>
+
+    <div class="board-control-bar">
+      <div class="board-control-status">
+        {{- if $item.effective_board_template_id}}
+          <span>Child board: <strong>{{$effBoardName}}</strong></span>
+          {{- if eq $item.board_override_mode "inherit"}}
+            <span class="pill pill-muted">inherited</span>
+          {{- else}}
+            <span class="pill pill-override">override</span>
+          {{- end}}
+        {{- else}}
+          <span class="muted">Leaf item · no child board</span>
+          {{- if eq $item.board_override_mode "disabled"}}
+            <span class="pill pill-override">disabled override</span>
+          {{- end}}
+        {{- end}}
+      </div>
+
+      {{- if $canWrite}}
+      <div class="board-control-actions">
+        {{- if eq (toInt64 $hier.allow_break_hierarchy) (toInt64 1)}}
+          {{- if $item.effective_board_template_id}}
+          <form class="inline-form" method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph">
+            <input type="hidden" name="action" value="switch">
+            <select name="board_template_id" class="input input-sm" aria-label="Switch child board template">
+              {{- range $allBoards}}
+              <option value="{{.id}}"{{if eq (printf "%v" .id) (printf "%v" $item.effective_board_template_id)}} selected{{end}}>{{.name}}</option>
+              {{- end}}
+            </select>
+            <button type="submit" class="btn btn-sm">Switch board</button>
+          </form>
+          <form class="inline-form" method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph">
+            <input type="hidden" name="action" value="disable">
+            <button type="submit" class="btn btn-sm btn-ghost">Disable board</button>
+          </form>
+          {{- else}}
+          <form class="inline-form" method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph">
+            <input type="hidden" name="action" value="enable">
+            <select name="board_template_id" class="input input-sm" aria-label="Board template">
+              {{- range $allBoards}}
+              <option value="{{.id}}">{{.name}}</option>
+              {{- end}}
+            </select>
+            <button type="submit" class="btn btn-sm btn-primary">Enable child board</button>
+          </form>
+          {{- end}}
+          {{- if ne $item.board_override_mode "inherit"}}
+          <form class="inline-form" method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph">
+            <input type="hidden" name="action" value="reset">
+            <button type="submit" class="btn btn-sm btn-ghost">Reset to default</button>
+          </form>
+          {{- end}}
+        {{- else}}
+          <span class="pill pill-locked" title="The active hierarchy template disallows per-item board overrides">🔒 Hierarchy locked</span>
+        {{- end}}
+      </div>
+      {{- end}}
+    </div>
+  </header>
+  {{end}}
+
+  {{block "item-description-section" (dict "Dot" . "Item" $item "Edit" (eq (.Req.FormValue "edit_desc") "1"))}}
+  {{- $d := .Dot -}}
+  {{- $item := .Item -}}
+  {{- $edit := .Edit -}}
+  {{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+  <section id="description-section"
+           class="panel description-panel{{if and (eq $item.description "") (not $edit)}} description-empty{{end}}"
+           {{- if not $edit}}
+           hx-get="/items/{{$item.id}}/description"
+           hx-trigger="description from:body delay:120ms"
+           hx-target="#description-section"
+           hx-swap="outerMorph"
+           {{- end}}>
+    {{- if and $edit $canWrite}}
+    <div class="panel-head">
+      <h2>Description</h2>
+      <span class="muted small">Markdown supported</span>
+    </div>
+    <form method="POST" action="/items/{{$item.id}}/description"
+          hx-post="/items/{{$item.id}}/description" hx-target="#description-section" hx-swap="outerMorph" class="stack-form">
+      <textarea name="description" rows="6" class="input textarea" placeholder="Write a description in Markdown…">{{$item.description}}</textarea>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">Save description</button>
+        <a href="/items/{{$item.id}}" class="btn btn-ghost btn-sm"
+           hx-get="/items/{{$item.id}}/description" hx-target="#description-section" hx-swap="outerMorph">Cancel</a>
+      </div>
+    </form>
+    {{- else if eq $item.description ""}}
+    <div class="description-placeholder">
+      <span class="muted small">No description yet.</span>
+      {{- if $canWrite}}
+      <a href="/items/{{$item.id}}?edit_desc=1" class="btn btn-sm btn-ghost"
+         hx-get="/items/{{$item.id}}/description?edit=1" hx-target="#description-section" hx-swap="outerMorph">+ Add description</a>
+      {{- end}}
+    </div>
+    {{- else}}
+    <div class="panel-head">
+      <h2>Description</h2>
+      {{- if $canWrite}}
+      <a href="/items/{{$item.id}}?edit_desc=1" class="btn btn-sm btn-ghost"
+         hx-get="/items/{{$item.id}}/description?edit=1" hx-target="#description-section" hx-swap="outerMorph">Edit</a>
+      {{- end}}
+    </div>
+    <div class="markdown-body">{{sanitizeHtml "ugc" (markdown $item.description).Body}}</div>
+    {{- end}}
+  </section>
+  {{end}}
+
+  {{block "item-child-board-wrapper" (dict "Dot" . "Item" $item "Hier" $hier "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
+  {{- $d := .Dot -}}
+  {{- $item := .Item -}}
+  {{- $hier := .Hier -}}
+  {{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+  <div id="child-board-wrapper" class="child-board-wrapper"
+       hx-get="/items/{{$item.id}}/board?wrap=1"
+       hx-include="find .board-filter"
+       hx-trigger="board from:body delay:120ms"
+       hx-target="#child-board-wrapper"
+       hx-swap="outerMorph">
+    {{- if $item.effective_board_template_id}}
+    {{template "kanban-board" (dict "Dot" $d "ParentID" (printf "%v" $item.id) "BoardTemplateID" $item.effective_board_template_id "Query" .Query "FilterCol" .FilterCol)}}
+    {{- else if and $canWrite (eq (toInt64 $hier.allow_break_hierarchy) (toInt64 1))}}
+    {{- $defaultBoard := $d.DB.QueryRow `SELECT id, name FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+    <div class="leaf-board-prompt">
+      <span class="muted small">Need sub-tasks for this item? Turn it into a recursive kanban board.</span>
+      <form method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph" class="inline-form">
+        <input type="hidden" name="action" value="enable">
+        <input type="hidden" name="board_template_id" value="{{$defaultBoard.id}}">
+        <button type="submit" class="btn btn-sm">+ Enable child board</button>
+      </form>
+    </div>
+    {{- end}}
+  </div>
+  {{end}}
+
+  {{block "item-comments-section" (dict "Dot" . "Item" $item)}}
+  {{- $d := .Dot -}}
+  {{- $item := .Item -}}
+  {{- $comments := $d.DB.QueryRows `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE item_id = ? ORDER BY created_at ASC, id ASC` $item.id | collect -}}
+  {{- $canComment := $d.Authz.Can "POST" (printf "/items/%v/comments" $item.id) -}}
+  <section id="comments-section" class="panel comments-panel"
+           hx-get="/items/{{$item.id}}/comments"
+           hx-trigger="comments[!document.activeElement?.closest('#comments-section')] from:body delay:120ms"
+           hx-target="#comments-section"
+           hx-swap="outerMorph">
+    <div class="panel-head">
+      <h2>Comments <span class="count-badge">{{len $comments}}</span></h2>
+    </div>
+
+    <div class="comments-list">
+      {{- range $c := $comments}}
+        {{block "comment-card" (dict "Dot" $d "Comment" $c "Edit" false)}}
+        {{- $d := .Dot -}}
+        {{- $c := .Comment -}}
+        {{- $edit := .Edit -}}
+        {{- $canEdit := $d.Authz.Can "POST" (printf "/comments/%v" $c.id) -}}
+        {{- $canDelete := $d.Authz.Can "DELETE" (printf "/comments/%v" $c.id) -}}
+        <article id="comment-{{$c.id}}" class="comment-card">
+          <div class="comment-head">
+            <div class="comment-meta">
+              <strong>@{{$c.author}}</strong>
+              <span class="muted small">{{humanize "time" $c.created_at}}</span>
+              {{- if ne $c.updated_at $c.created_at}}
+              <span class="muted small">(edited)</span>
+              {{- end}}
+            </div>
+            {{- if or $canEdit $canDelete}}
+            <div class="comment-actions">
+              {{- if and $canEdit (not $edit)}}
+              <a href="/comments/{{$c.id}}/edit" class="btn btn-xs btn-ghost"
+                 hx-get="/comments/{{$c.id}}/edit" hx-target="#comment-{{$c.id}}" hx-swap="outerMorph">Edit</a>
+              {{- end}}
+              {{- if $canDelete}}
+              <form method="POST" action="/comments/{{$c.id}}/delete"
+                    hx-delete="/comments/{{$c.id}}" hx-target="#comments-section" hx-swap="outerMorph" class="inline-form">
+                <button type="submit" class="btn btn-xs btn-ghost btn-danger-text">Delete</button>
+              </form>
+              {{- end}}
+            </div>
+            {{- end}}
+          </div>
+          {{- if and $edit $canEdit}}
+          <form method="POST" action="/comments/{{$c.id}}"
+                hx-post="/comments/{{$c.id}}" hx-target="#comment-{{$c.id}}" hx-swap="outerMorph" class="stack-form">
+            <textarea name="body" rows="4" required class="input textarea">{{$c.body}}</textarea>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">Update comment</button>
+              <a href="/items/{{$c.item_id}}" class="btn btn-ghost btn-sm"
+                 hx-get="/items/{{$c.item_id}}/comments" hx-target="#comments-section" hx-swap="outerMorph">Cancel</a>
+            </div>
+          </form>
+          {{- else}}
+          <div class="markdown-body comment-body">{{sanitizeHtml "ugc" (markdown $c.body).Body}}</div>
+          {{- end}}
+        </article>
+        {{end}}
+      {{- else}}
+      <p class="muted small">No comments yet.</p>
+      {{- end}}
+    </div>
+
+    {{- if $canComment}}
+    <form class="comment-form stack-form" method="POST" action="/items/{{$item.id}}/comments"
+          hx-post="/items/{{$item.id}}/comments" hx-target="#comments-section" hx-swap="outerMorph">
+      <label class="label small" for="new-comment-body">Add a comment (Markdown)</label>
+      <textarea id="new-comment-body" name="body" rows="3" required class="input textarea" placeholder="Leave a comment…"></textarea>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">Comment</button>
+      </div>
+    </form>
+    {{- end}}
+  </section>
+  {{end}}
 </div>
 {{template "page-foot" .}}
