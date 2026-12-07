@@ -7,16 +7,6 @@
 </hx-partial>
 {{end}}
 
-{{define "not-found-page"}}
-{{template "page-head" (dict "Dot" . "Title" "Not Found")}}
-<section class="empty-card">
-  <h1>404 · Not Found</h1>
-  <p class="muted">The requested item or resource does not exist.</p>
-  <p><a class="btn btn-primary" href="/">Back to Workspace</a></p>
-</section>
-{{template "page-foot" .}}
-{{end}}
-
 {{define "error-page"}}
 {{template "page-head" (dict "Dot" .Dot "Title" "Error")}}
 <section class="empty-card">
@@ -45,11 +35,7 @@
 {{define "load-item"}}
 {{- $r := try .DB "QueryRow" `SELECT * FROM item_details WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
-  {{- if eq (.Req.Header.Get "HX-Request") "true" -}}
-    {{.Resp.RespondWith 404 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Item not found."))}}
-  {{- else -}}
-    {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Item not found.")}}
 {{- end -}}
 {{- .Vars.Set "item" $r.Value -}}
 {{end}}

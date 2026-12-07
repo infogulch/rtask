@@ -57,11 +57,7 @@
 {{- if ne $parentID "" -}}
   {{- $pr := try .DB "QueryRow" `SELECT id, effective_board_template_id FROM item_details WHERE id = ?` $parentID -}}
   {{- if not $pr.OK -}}
-    {{- if $isHX -}}
-      {{.Resp.RespondWith 404 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Parent item not found."))}}
-    {{- else -}}
-      {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
-    {{- end -}}
+    {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Parent item not found.")}}
   {{- end -}}
   {{- if not $pr.Value.effective_board_template_id -}}
     {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · No Child Board" "Message" "Parent item does not have an active child board." "Back" (printf "/items/%s" $parentID))}}
@@ -381,7 +377,7 @@
 -}}
 {{- $r := try .DB "QueryRow" `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
-  {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
+  {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Comment not found.")}}
 {{- end -}}
 {{- $arg := dict "Dot" . "Comment" $r.Value "Edit" true -}}
 {{- if eq (.Req.Header.Get "HX-Request") "true" -}}
@@ -402,11 +398,7 @@
 {{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- $r := try .DB "QueryRow" `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 404 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Comment not found."))}}
-  {{- else -}}
-    {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Comment not found.")}}
 {{- end -}}
 {{- $c := $r.Value -}}
 {{- $body := .Req.FormValue "body" | trim -}}
@@ -433,11 +425,7 @@
 {{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- $r := try .DB "QueryRow" `SELECT id, item_id FROM comments WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 404 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Comment not found."))}}
-  {{- else -}}
-    {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 404 "Heading" "404 · Not Found" "Message" "Comment not found.")}}
 {{- end -}}
 {{- $c := $r.Value -}}
 {{- $_ := .DB.Exec `DELETE FROM comments WHERE id = ?` $c.id -}}

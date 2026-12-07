@@ -40,14 +40,13 @@
 {{- $bt := $d.DB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
 {{- $cols := $d.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
 {{- $trans := $d.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
-{{- $like := printf "%%%s%%" $q -}}
 {{- $items := $d.DB.QueryRows `
   SELECT * FROM item_details
-  WHERE parent_id IS CAST(NULLIF(?, '') AS INTEGER)
-    AND (? = '' OR column_id = CAST(? AS INTEGER))
-    AND (? = '' OR title LIKE ? OR description LIKE ?)
+  WHERE parent_id IS CAST(NULLIF(?1, '') AS INTEGER)
+    AND (?2 = '' OR column_id = CAST(?2 AS INTEGER))
+    AND (?3 = '' OR title LIKE '%' || ?3 || '%' OR description LIKE '%' || ?3 || '%')
   ORDER BY position ASC, id ASC
-` $parentID $filterCol $filterCol $q $like $like | collect -}}
+` $parentID $filterCol $q | collect -}}
 {{- $boardURL := "/board" -}}
 {{- $pageURL := "/" -}}
 {{- if $parentID -}}
