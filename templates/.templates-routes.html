@@ -286,27 +286,10 @@
   DO UPDATE SET item_type_label = excluded.item_type_label, board_template_id = excluded.board_template_id
 ` $hid $depth $label $btID -}}
 
-{{- /* If this hierarchy is active and depth 0 board changed, migrate root items cleanly */ -}}
+{{- /* If this hierarchy is active, migrate any affected items across all depths */ -}}
 {{- $isActive := .DB.QueryVal `SELECT is_active FROM hierarchy_templates WHERE id = ?` $hid | toInt64 -}}
-{{- if and (eq $isActive (toInt64 1)) (eq $depth (toInt64 0)) (ne $btID "") -}}
-  {{- $_ := .DB.Exec `
-    UPDATE items
-    SET column_id = COALESCE(
-      (SELECT nc.id FROM board_columns nc
-       JOIN board_columns oc ON oc.id = items.column_id
-       WHERE nc.board_template_id = ? AND LOWER(nc.name) = LOWER(oc.name)
-       LIMIT 1),
-      (SELECT nc.id FROM board_columns nc
-       JOIN board_columns oc ON oc.id = items.column_id
-       WHERE nc.board_template_id = ? AND oc.is_done = 1 AND nc.is_done = 1
-       ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
-      (SELECT nc.id FROM board_columns nc
-       WHERE nc.board_template_id = ?
-       ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
-    )
-    WHERE parent_id IS NULL
-      AND column_id NOT IN (SELECT id FROM board_columns WHERE board_template_id = ?)
-  ` $btID $btID $btID $btID -}}
+{{- if eq $isActive (toInt64 1) -}}
+  {{- template "migrate-active-boards" . -}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
 {{template "studio-respond" (dict "Dot" . "Msg" (printf "Saved depth %d level (%s)." $depth $label))}}
@@ -338,31 +321,8 @@
 {{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 0` -}}
 {{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 1 WHERE id = ?` $hid -}}
 
-{{- /* Migrate root items to the newly active root board template */ -}}
-{{- $rootBTR := try .DB "QueryVal" `SELECT board_template_id FROM hierarchy_levels WHERE hierarchy_template_id = ? AND depth = 0` $hid -}}
-{{- if $rootBTR.OK -}}
-  {{- if $rootBTR.Value -}}
-    {{- $btID := $rootBTR.Value -}}
-    {{- $_ := .DB.Exec `
-      UPDATE items
-      SET column_id = COALESCE(
-        (SELECT nc.id FROM board_columns nc
-         JOIN board_columns oc ON oc.id = items.column_id
-         WHERE nc.board_template_id = ? AND LOWER(nc.name) = LOWER(oc.name)
-         LIMIT 1),
-        (SELECT nc.id FROM board_columns nc
-         JOIN board_columns oc ON oc.id = items.column_id
-         WHERE nc.board_template_id = ? AND oc.is_done = 1 AND nc.is_done = 1
-         ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
-        (SELECT nc.id FROM board_columns nc
-         WHERE nc.board_template_id = ?
-         ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
-      )
-      WHERE parent_id IS NULL
-        AND column_id NOT IN (SELECT id FROM board_columns WHERE board_template_id = ?)
-    ` $btID $btID $btID $btID -}}
-  {{- end -}}
-{{- end -}}
+{{- /* Migrate root and nested inherited items to the newly active hierarchy's boards */ -}}
+{{- template "migrate-active-boards" . -}}
 {{- $_ := .DB.Commit -}}
 {{- $_ := .Bus.Publish "board:root" "board" -}}
 {{template "studio-respond" (dict "Dot" . "Msg" (printf "Activated hierarchy \"%s\"." $r.Value.name))}}

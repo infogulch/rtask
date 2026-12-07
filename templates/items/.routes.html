@@ -88,12 +88,7 @@
   {{- end -}}
 {{- end -}}
 
-{{- $nextPos := toInt64 0 -}}
-{{- if ne $parentID "" -}}
-  {{- $nextPos = .DB.QueryVal `SELECT COALESCE(MAX(position), -1) + 1 FROM items WHERE parent_id = ? AND column_id = ?` $parentID $colID | toInt64 -}}
-{{- else -}}
-  {{- $nextPos = .DB.QueryVal `SELECT COALESCE(MAX(position), -1) + 1 FROM items WHERE parent_id IS NULL AND column_id = ?` $colID | toInt64 -}}
-{{- end -}}
+{{- $nextPos := .DB.QueryVal `SELECT COALESCE(MAX(position), -1) + 1 FROM items WHERE parent_id IS CAST(NULLIF(?, '') AS INTEGER) AND column_id = ?` $parentID $colID | toInt64 -}}
 
 {{- $newID := .DB.QueryVal `
   INSERT INTO items (parent_id, column_id, position, title, description, created_by)
@@ -191,12 +186,7 @@
   {{- end -}}
 {{- end -}}
 
-{{- $otherCount := toInt64 0 -}}
-{{- if $item.parent_id -}}
-  {{- $otherCount = .DB.QueryVal `SELECT COUNT(*) FROM items WHERE parent_id = ? AND column_id = ? AND id != ?` $item.parent_id $newColID $item.id | toInt64 -}}
-{{- else -}}
-  {{- $otherCount = .DB.QueryVal `SELECT COUNT(*) FROM items WHERE parent_id IS NULL AND column_id = ? AND id != ?` $newColID $item.id | toInt64 -}}
-{{- end -}}
+{{- $otherCount := .DB.QueryVal `SELECT COUNT(*) FROM items WHERE parent_id IS ? AND column_id = ? AND id != ?` $item.parent_id $newColID $item.id | toInt64 -}}
 
 {{- $reqPos := $otherCount -}}
 {{- if ne $posStr "" -}}
@@ -205,56 +195,30 @@
   {{- if gt $reqPos $otherCount}}{{$reqPos = $otherCount}}{{end -}}
 {{- end -}}
 
-{{- if $item.parent_id -}}
-  {{- $_ := .DB.Exec `
-    WITH ordered AS (
-      SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
-      FROM items
-      WHERE parent_id = ? AND column_id = ? AND id != ?
-    )
-    UPDATE items
-    SET position = (SELECT CASE WHEN rn < ? THEN rn ELSE rn + 1 END FROM ordered WHERE ordered.id = items.id)
-    WHERE id IN (SELECT id FROM ordered)
-  ` $item.parent_id $newColID $item.id $reqPos -}}
-{{- else -}}
-  {{- $_ := .DB.Exec `
-    WITH ordered AS (
-      SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
-      FROM items
-      WHERE parent_id IS NULL AND column_id = ? AND id != ?
-    )
-    UPDATE items
-    SET position = (SELECT CASE WHEN rn < ? THEN rn ELSE rn + 1 END FROM ordered WHERE ordered.id = items.id)
-    WHERE id IN (SELECT id FROM ordered)
-  ` $newColID $item.id $reqPos -}}
-{{- end -}}
+{{- $_ := .DB.Exec `
+  WITH ordered AS (
+    SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
+    FROM items
+    WHERE parent_id IS ? AND column_id = ? AND id != ?
+  )
+  UPDATE items
+  SET position = (SELECT CASE WHEN rn < ? THEN rn ELSE rn + 1 END FROM ordered WHERE ordered.id = items.id)
+  WHERE id IN (SELECT id FROM ordered)
+` $item.parent_id $newColID $item.id $reqPos -}}
 
 {{- $_ := .DB.Exec `UPDATE items SET column_id = ?, position = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $newColID $reqPos $item.id -}}
 
 {{- if ne $oldColID $newColID -}}
-  {{- if $item.parent_id -}}
-    {{- $_ := .DB.Exec `
-      WITH ordered AS (
-        SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
-        FROM items
-        WHERE parent_id = ? AND column_id = ?
-      )
-      UPDATE items
-      SET position = (SELECT rn FROM ordered WHERE ordered.id = items.id)
-      WHERE id IN (SELECT id FROM ordered)
-    ` $item.parent_id $oldColID -}}
-  {{- else -}}
-    {{- $_ := .DB.Exec `
-      WITH ordered AS (
-        SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
-        FROM items
-        WHERE parent_id IS NULL AND column_id = ?
-      )
-      UPDATE items
-      SET position = (SELECT rn FROM ordered WHERE ordered.id = items.id)
-      WHERE id IN (SELECT id FROM ordered)
-    ` $oldColID -}}
-  {{- end -}}
+  {{- $_ := .DB.Exec `
+    WITH ordered AS (
+      SELECT id, ROW_NUMBER() OVER (ORDER BY position ASC, id ASC) - 1 AS rn
+      FROM items
+      WHERE parent_id IS ? AND column_id = ?
+    )
+    UPDATE items
+    SET position = (SELECT rn FROM ordered WHERE ordered.id = items.id)
+    WHERE id IN (SELECT id FROM ordered)
+  ` $item.parent_id $oldColID -}}
 {{- end -}}
 
 {{- $_ := .DB.Commit -}}
@@ -339,34 +303,7 @@
 ` $newMode $newOverrideBT $item.id -}}
 
 {{- if ne $targetBT "" -}}
-  {{- $_ := .DB.Exec `
-    UPDATE items
-    SET column_id = COALESCE(
-      (SELECT nc.id FROM board_columns nc
-       JOIN board_columns oc ON oc.id = items.column_id
-       WHERE nc.board_template_id = ? AND LOWER(nc.name) = LOWER(oc.name)
-       LIMIT 1),
-      (SELECT nc.id FROM board_columns nc
-       JOIN board_columns oc ON oc.id = items.column_id
-       WHERE nc.board_template_id = ? AND oc.is_done = 1 AND nc.is_done = 1
-       ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
-      (SELECT nc.id FROM board_columns nc
-       WHERE nc.board_template_id = ?
-       ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
-    )
-    WHERE parent_id = ?
-      AND column_id NOT IN (SELECT id FROM board_columns WHERE board_template_id = ?)
-  ` $targetBT $targetBT $targetBT $item.id $targetBT -}}
-  {{- $_ := .DB.Exec `
-    WITH ordered AS (
-      SELECT id, ROW_NUMBER() OVER (PARTITION BY column_id ORDER BY position ASC, id ASC) - 1 AS rn
-      FROM items
-      WHERE parent_id = ?
-    )
-    UPDATE items
-    SET position = (SELECT rn FROM ordered WHERE ordered.id = items.id)
-    WHERE id IN (SELECT id FROM ordered)
-  ` $item.id -}}
+  {{- template "migrate-active-boards" . -}}
 {{- end -}}
 
 {{- $_ := .DB.Commit -}}

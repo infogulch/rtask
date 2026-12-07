@@ -446,9 +446,10 @@ def run_suite():
             assert st == 200 and "disabled override" not in body and "Enable child board" in body
 
             # 9. Comments CRUD + Multi-user dotauthz (viewer, member own vs other, admin)
-            # Viewer can read, gets 403 on all writes
+            # Viewer can read, gets 403 on all writes; /templates hides #sse-indicator
             assert srv.req("GET", f"/items/{alpha_id}", CAROL)[0] == 200
-            assert srv.req("GET", "/templates", CAROL)[0] == 200
+            st, _, tpl_body = srv.req("GET", "/templates", CAROL)
+            assert st == 200 and 'id="sse-indicator"' not in tpl_body
             assert srv.req("POST", "/items", CAROL, {"title": "Nope"})[0] == 403
             assert srv.req("POST", f"/items/{alpha_id}/description", CAROL, {"description": "Nope"})[0] == 403
             assert srv.req("POST", f"/items/{alpha_id}/move", CAROL, {"column_id": root_cols["Done"]})[0] == 403
@@ -585,16 +586,17 @@ def run_suite():
                     break
             assert locked_hid is not None and locked_hid > 2, f"Locked Lab card not found: {locked_hid}"
 
-            # Add depth 1 level
+            # Add depth 1 level with a DIFFERENT child board (Simple Checklist, id=3) to test nested migration!
             st, _, body = srv.req(
                 "POST",
                 f"/templates/hierarchies/{locked_hid}/levels",
                 {**ALICE, **HX},
-                {"depth": "1", "item_type_label": "Experiment", "board_template_id": ""},
+                {"depth": "1", "item_type_label": "Experiment", "board_template_id": "3"},
             )
             assert st == 200 and "Experiment" in body
 
-            # Activate Locked Lab (allow_break_hierarchy=0) -> migrates root items to QA Board!
+            # Activate Locked Lab (allow_break_hierarchy=0) -> migrates BOTH root items (to QA Board)
+            # AND nested depth-1 children like Story One (from Standard Kanban to Simple Checklist)!
             st, _, body = srv.req("POST", f"/templates/hierarchies/{locked_hid}/activate", {**ALICE, **HX})
             assert st == 200 and "Activated hierarchy" in body
 
@@ -602,14 +604,20 @@ def run_suite():
             st, _, body = srv.req("GET", "/", ALICE)
             assert st == 200 and "QA Board" in body and "Experiment" in body
 
+            # Verify Epic Alpha's nested child Story One was migrated to Simple Checklist and NOT orphaned!
+            st, _, body = srv.req("GET", f"/items/{alpha_id}", ALICE)
+            assert st == 200 and "Simple Checklist" in body and "Story One" in body
+
             # Attempting to override board on Epic Alpha while locked returns 403!
             st, _, body = srv.req("POST", f"/items/{alpha_id}/board", {**ALICE, **HX}, {"action": "disable"})
             assert st == 403, f"expected 403 on locked hierarchy override, got {st}"
             st, _, _ = srv.req("POST", f"/items/{alpha_id}/board", ALICE, {"action": "disable"})
             assert st == 403
 
-            # Switch back to Product Delivery (id=1) so root is breakable again
+            # Switch back to Product Delivery (id=1) -> migrates Story One back to Standard Kanban too
             assert srv.req("POST", "/templates/hierarchies/1/activate", {**ALICE, **HX})[0] == 200
+            st, _, body = srv.req("GET", f"/items/{alpha_id}", ALICE)
+            assert st == 200 and "Standard Kanban" in body and "Story One" in body
 
             # 12. Live sync via dotbus + SSE (root & item streams)
             test_sse_stream(

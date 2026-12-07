@@ -31,7 +31,9 @@
         </nav>
       </div>
       <div class="topbar-right">
+        {{if .SSEURL}}
         <span class="sse-dot" id="sse-indicator" title="Live sync status" aria-hidden="true"></span>
+        {{end}}
         {{if $d.Authz.User}}
         <span class="user-pill">
           <span class="user-name">@{{$d.Authz.User}}</span>

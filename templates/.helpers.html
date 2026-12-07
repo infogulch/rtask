@@ -58,6 +58,55 @@
 {{- .Vars.Set "item" $r.Value -}}
 {{end}}
 
+{{define "migrate-active-boards"}}
+{{- $_ := .DB.Exec `
+  WITH expected AS (
+    SELECT
+      i.id AS item_id,
+      CASE
+        WHEN i.parent_id IS NULL THEN (
+          SELECT hl.board_template_id
+          FROM hierarchy_templates ht
+          JOIN hierarchy_levels hl ON hl.hierarchy_template_id = ht.id AND hl.depth = 0
+          WHERE ht.is_active = 1
+          LIMIT 1
+        )
+        ELSE (SELECT p.effective_board_template_id FROM item_details p WHERE p.id = i.parent_id)
+      END AS target_bt_id
+    FROM items i
+  )
+  UPDATE items
+  SET column_id = COALESCE(
+    (SELECT nc.id FROM board_columns nc
+     JOIN board_columns oc ON oc.id = items.column_id
+     WHERE nc.board_template_id = (SELECT e.target_bt_id FROM expected e WHERE e.item_id = items.id)
+       AND LOWER(nc.name) = LOWER(oc.name)
+     LIMIT 1),
+    (SELECT nc.id FROM board_columns nc
+     JOIN board_columns oc ON oc.id = items.column_id
+     WHERE nc.board_template_id = (SELECT e.target_bt_id FROM expected e WHERE e.item_id = items.id)
+       AND oc.is_done = 1 AND nc.is_done = 1
+     ORDER BY nc.position ASC, nc.id ASC LIMIT 1),
+    (SELECT nc.id FROM board_columns nc
+     WHERE nc.board_template_id = (SELECT e.target_bt_id FROM expected e WHERE e.item_id = items.id)
+     ORDER BY nc.position ASC, nc.id ASC LIMIT 1)
+  )
+  WHERE (SELECT e.target_bt_id FROM expected e WHERE e.item_id = items.id) IS NOT NULL
+    AND column_id NOT IN (
+      SELECT id FROM board_columns
+      WHERE board_template_id = (SELECT e.target_bt_id FROM expected e WHERE e.item_id = items.id)
+    )
+` -}}
+{{- $_ := .DB.Exec `
+  WITH ordered AS (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY parent_id, column_id ORDER BY position ASC, id ASC) - 1 AS rn
+    FROM items
+  )
+  UPDATE items
+  SET position = (SELECT rn FROM ordered WHERE ordered.id = items.id)
+` -}}
+{{end}}
+
 {{define "publish-item-events"}}
 {{- $d := .Dot -}}
 {{- $kind := .Kind | default "board" -}}
@@ -82,28 +131,13 @@
 {{- $cols := $d.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
 {{- $trans := $d.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
 {{- $like := printf "%%%s%%" $q -}}
-{{- $items := list -}}
-{{- if $parentID -}}
-  {{- if and (ne $q "") (ne $filterCol "") -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $filterCol $like $like | collect -}}
-  {{- else if ne $q "" -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $like $like | collect -}}
-  {{- else if ne $filterCol "" -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? ORDER BY position ASC, id ASC` $parentID $filterCol | collect -}}
-  {{- else -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? ORDER BY position ASC, id ASC` $parentID | collect -}}
-  {{- end -}}
-{{- else -}}
-  {{- if and (ne $q "") (ne $filterCol "") -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $filterCol $like $like | collect -}}
-  {{- else if ne $q "" -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $like $like | collect -}}
-  {{- else if ne $filterCol "" -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? ORDER BY position ASC, id ASC` $filterCol | collect -}}
-  {{- else -}}
-    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL ORDER BY position ASC, id ASC` | collect -}}
-  {{- end -}}
-{{- end -}}
+{{- $items := $d.DB.QueryRows `
+  SELECT * FROM item_details
+  WHERE parent_id IS CAST(NULLIF(?, '') AS INTEGER)
+    AND (? = '' OR column_id = CAST(? AS INTEGER))
+    AND (? = '' OR title LIKE ? OR description LIKE ?)
+  ORDER BY position ASC, id ASC
+` $parentID $filterCol $filterCol $q $like $like | collect -}}
 {{- $boardURL := "/board" -}}
 {{- $pageURL := "/" -}}
 {{- if $parentID -}}
