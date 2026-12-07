@@ -19,9 +19,9 @@
       JOIN anc a ON i.id = a.parent_id
     )
     SELECT id, title FROM anc WHERE lvl > 0 ORDER BY lvl DESC
-  ` $item.id | collect -}}
-  {{- $siblingCols := $d.DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id | collect -}}
-  {{- $allBoards := $d.DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` | collect -}}
+  ` $item.id -}}
+  {{- $siblingCols := $d.DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id -}}
+  {{- $allBoards := $d.DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` -}}
   {{- $effBoardName := "" -}}
   {{- if $item.effective_board_template_id -}}
     {{- $r := try $d.DB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}

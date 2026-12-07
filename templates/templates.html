@@ -14,7 +14,7 @@
   {{block "templates-studio-body" .}}
 {{- $isAdmin := .Authz.Can "POST" "/templates/boards" -}}
 {{- $boards := .DB.QueryRows `SELECT id, name, description, strict_progression FROM board_templates ORDER BY id ASC` | collect -}}
-{{- $hierarchies := .DB.QueryRows `SELECT id, name, description, allow_break_hierarchy, is_active FROM hierarchy_templates ORDER BY is_active DESC, id ASC` | collect -}}
+{{- $hierarchies := .DB.QueryRows `SELECT id, name, description, allow_break_hierarchy, is_active FROM hierarchy_templates ORDER BY is_active DESC, id ASC` -}}
 <div id="templates-studio" class="studio-grid">
   <!-- Hierarchy Templates Section -->
   <section class="panel">
@@ -184,7 +184,7 @@
     <div class="template-cards">
       {{- range $bt := $boards}}
       {{- $cols := $.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $bt.id | collect -}}
-      {{- $transRows := $.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $bt.id | collect -}}
+      {{- $transRows := $.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $bt.id -}}
       {{- $transMap := dict -}}
       {{- range $tr := $transRows -}}
         {{- $key := printf "%v:%v" $tr.from_column_id $tr.to_column_id -}}
