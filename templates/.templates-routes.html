@@ -1,25 +1,18 @@
 {{define "studio-respond"}}
-{{- $msg := .Vars.Get "studioMsg" | default "Saved." -}}
-{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
-  {{template "templates-studio-body" .}}
+{{- $d := .Dot -}}
+{{- $msg := .Msg | default "Saved." -}}
+{{- if eq ($d.Req.Header.Get "HX-Request") "true" -}}
+  {{template "templates-studio-body" $d}}
   {{template "toast-partial" (dict "Kind" "success" "Message" $msg)}}
 {{- else -}}
-  {{.Resp.AddHeader "Location" "/templates"}}
-  {{.Resp.RespondWith 303 ""}}
+  {{$d.Resp.AddHeader "Location" "/templates"}}
+  {{$d.Resp.RespondWith 303 ""}}
 {{- end -}}
 {{end}}
 
 {{define "studio-error"}}
-{{- $status := .Vars.Get "studioStatus" | default 422 -}}
-{{- $msg := .Vars.Get "studioErr" | default "Invalid request." -}}
-{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
-  {{.Resp.RespondWith $status (.X.Template "toast-partial" (dict "Kind" "error" "Message" $msg))}}
-{{- else -}}
-  {{- .Vars.Set "errorHeading" (printf "%v · Error" $status) -}}
-  {{- .Vars.Set "errorMessage" $msg -}}
-  {{- .Vars.Set "errorBack" "/templates" -}}
-  {{.Resp.RespondWith $status (.X.Template "error-page" .)}}
-{{- end -}}
+{{- $status := .Status | default 422 -}}
+{{template "respond-error" (dict "Dot" .Dot "Status" $status "Heading" (printf "%v · Error" $status) "Message" (.Msg | default "Invalid request.") "Back" "/templates")}}
 {{end}}
 
 {{define "POST /templates/boards"}}
@@ -29,15 +22,11 @@
 {{- $strict := 0 -}}
 {{- if eq (.Req.FormValue "strict_progression") "1"}}{{$strict = 1}}{{end -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Board template name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Board template name is required.")}}
 {{- end -}}
 {{- $r := try .DB "QueryVal" `INSERT INTO board_templates (name, description, strict_progression) VALUES (?, ?, ?) RETURNING id` $name $desc $strict -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Board template name already exists." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Board template name already exists.")}}
 {{- end -}}
 {{- $btID := $r.Value -}}
 {{- $rawCols := .Req.FormValue "columns" | trim -}}
@@ -67,8 +56,7 @@
   {{- end -}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Created board template \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Created board template \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/boards/{id}"}}
@@ -79,19 +67,14 @@
 {{- $strict := 0 -}}
 {{- if eq (.Req.FormValue "strict_progression") "1"}}{{$strict = 1}}{{end -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Board template name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Board template name is required.")}}
 {{- end -}}
 {{- $r := try .DB "Exec" `UPDATE board_templates SET name = ?, description = ?, strict_progression = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $name $desc $strict $btID -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Could not update board template (duplicate name?)." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Could not update board template (duplicate name?).")}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Updated board template \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Updated board template \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/boards/{id}/columns"}}
@@ -103,19 +86,14 @@
 {{- $isDone := 0 -}}
 {{- if eq (.Req.FormValue "is_done") "1"}}{{$isDone = 1}}{{end -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Column name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Column name is required.")}}
 {{- end -}}
 {{- $r := try .DB "Exec" `INSERT INTO board_columns (board_template_id, name, position, color, is_done) VALUES (?, ?, ?, ?, ?)` $btID $name (toInt64 $posStr) $color $isDone -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Column name already exists on this board." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Column name already exists on this board.")}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Added column \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Added column \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/boards/{id}/columns/{colId}"}}
@@ -128,19 +106,14 @@
 {{- $isDone := 0 -}}
 {{- if eq (.Req.FormValue "is_done") "1"}}{{$isDone = 1}}{{end -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Column name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Column name is required.")}}
 {{- end -}}
 {{- $r := try .DB "Exec" `UPDATE board_columns SET name = ?, position = ?, color = ?, is_done = ? WHERE id = ? AND board_template_id = ?` $name (toInt64 $posStr) $color $isDone $colID $btID -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Could not update column (duplicate name?)." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Could not update column (duplicate name?).")}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Updated column \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Updated column \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/boards/{id}/columns/{colId}/delete"}}
@@ -149,16 +122,13 @@
 {{- $colID := .Req.PathValue "colId" -}}
 {{- $count := .DB.QueryVal `SELECT COUNT(*) FROM board_columns WHERE board_template_id = ?` $btID | toInt64 -}}
 {{- if le $count (toInt64 1) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "A board template must keep at least one column." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "A board template must keep at least one column.")}}
 {{- end -}}
 {{- $fallback := .DB.QueryVal `SELECT id FROM board_columns WHERE board_template_id = ? AND id != ? ORDER BY position ASC, id ASC LIMIT 1` $btID $colID -}}
 {{- $_ := .DB.Exec `UPDATE items SET column_id = ? WHERE column_id = ?` $fallback $colID -}}
 {{- $_ := .DB.Exec `DELETE FROM board_columns WHERE id = ? AND board_template_id = ?` $colID $btID -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" "Column removed and any items migrated." -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" "Column removed and any items migrated.")}}
 {{end}}
 
 {{define "POST /templates/boards/{id}/transitions"}}
@@ -168,9 +138,10 @@
 {{- $preset := .Req.FormValue "preset" | trim -}}
 {{- $cols := .DB.QueryRows `SELECT id, position FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
 {{- $_ := .DB.Exec `DELETE FROM board_transitions WHERE board_template_id = ?` $btID -}}
+{{- $msg := "Saved transition matrix." -}}
 
 {{- if eq $preset "none" -}}
-  {{- .Vars.Set "studioMsg" "Cleared all allowed transitions." -}}
+  {{- $msg = "Cleared all allowed transitions." -}}
 {{- else if eq $preset "all" -}}
   {{- range $i, $f := $cols -}}
     {{- range $j, $t := $cols -}}
@@ -179,7 +150,7 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- .Vars.Set "studioMsg" "Applied preset: allow all transitions." -}}
+  {{- $msg = "Applied preset: allow all transitions." -}}
 {{- else if eq $preset "forward" -}}
   {{- range $i, $f := $cols -}}
     {{- range $j, $t := $cols -}}
@@ -188,7 +159,7 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- .Vars.Set "studioMsg" "Applied preset: forward-only transitions." -}}
+  {{- $msg = "Applied preset: forward-only transitions." -}}
 {{- else if eq $preset "linear" -}}
   {{- range $i, $f := $cols -}}
     {{- if lt (add $i 1) (len $cols) -}}
@@ -196,7 +167,7 @@
       {{- $_ := $.DB.Exec `INSERT OR IGNORE INTO board_transitions (board_template_id, from_column_id, to_column_id) VALUES (?, ?, ?)` $btID $f.id $t.id -}}
     {{- end -}}
   {{- end -}}
-  {{- .Vars.Set "studioMsg" "Applied preset: linear (+1) transitions." -}}
+  {{- $msg = "Applied preset: linear (+1) transitions." -}}
 {{- else if eq $preset "adjacent" -}}
   {{- range $i, $f := $cols -}}
     {{- range $j, $t := $cols -}}
@@ -205,7 +176,7 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- .Vars.Set "studioMsg" "Applied preset: adjacent (±1) transitions." -}}
+  {{- $msg = "Applied preset: adjacent (±1) transitions." -}}
 {{- else -}}
   {{- $validColSet := dict -}}
   {{- range $cols -}}
@@ -221,30 +192,24 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
-  {{- .Vars.Set "studioMsg" "Saved transition matrix." -}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" $msg)}}
 {{end}}
 
 {{define "delete-board-template-action"}}
 {{- $btID := .Req.PathValue "id" -}}
 {{- $total := .DB.QueryVal `SELECT COUNT(*) FROM board_templates` | toInt64 -}}
 {{- if le $total (toInt64 1) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Cannot delete the last remaining board template." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Cannot delete the last remaining board template.")}}
 {{- end -}}
 {{- $inUse := .DB.QueryVal `SELECT COUNT(*) FROM items i JOIN board_columns bc ON bc.id = i.column_id WHERE bc.board_template_id = ?` $btID | toInt64 -}}
 {{- if gt $inUse (toInt64 0) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" (printf "Cannot delete board template while %d item(s) still use its columns." $inUse) -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" (printf "Cannot delete board template while %d item(s) still use its columns." $inUse))}}
 {{- end -}}
 {{- $_ := .DB.Exec `DELETE FROM board_templates WHERE id = ?` $btID -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" "Board template deleted." -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" "Board template deleted.")}}
 {{end}}
 
 {{define "DELETE /templates/boards/{id}"}}
@@ -265,24 +230,19 @@
 {{- if eq (.Req.FormValue "allow_break_hierarchy") "1"}}{{$allowBreak = 1}}{{end -}}
 {{- $rootBT := .Req.FormValue "root_board_template_id" | trim -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy template name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Hierarchy template name is required.")}}
 {{- end -}}
 {{- if eq $rootBT "" -}}
   {{- $rootBT = printf "%v" (.DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1`) -}}
 {{- end -}}
 {{- $r := try .DB "QueryVal" `INSERT INTO hierarchy_templates (name, description, allow_break_hierarchy, is_active) VALUES (?, ?, ?, 0) RETURNING id` $name $desc $allowBreak -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy template name already exists." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Hierarchy template name already exists.")}}
 {{- end -}}
 {{- $hid := $r.Value -}}
 {{- $_ := .DB.Exec `INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id) VALUES (?, 0, 'Workspace', CAST(NULLIF(?, '') AS INTEGER))` $hid $rootBT -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Created hierarchy template \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Created hierarchy template \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/hierarchies/{id}"}}
@@ -293,19 +253,14 @@
 {{- $allowBreak := 0 -}}
 {{- if eq (.Req.FormValue "allow_break_hierarchy") "1"}}{{$allowBreak = 1}}{{end -}}
 {{- if eq $name "" -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy template name is required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Hierarchy template name is required.")}}
 {{- end -}}
 {{- $r := try .DB "Exec" `UPDATE hierarchy_templates SET name = ?, description = ?, allow_break_hierarchy = ? WHERE id = ?` $name $desc $allowBreak $hid -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Could not update hierarchy template." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Could not update hierarchy template.")}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Updated hierarchy template \"%s\"." $name) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Updated hierarchy template \"%s\"." $name))}}
 {{end}}
 
 {{define "POST /templates/hierarchies/{id}/levels"}}
@@ -315,20 +270,14 @@
 {{- $label := .Req.FormValue "item_type_label" | trim -}}
 {{- $btID := .Req.FormValue "board_template_id" | trim -}}
 {{- if or (eq $depthStr "") (eq $label "") -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Depth and item label are required." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Depth and item label are required.")}}
 {{- end -}}
 {{- $depth := toInt64 $depthStr -}}
 {{- if lt $depth (toInt64 0) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Depth must be 0 or greater." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Depth must be 0 or greater.")}}
 {{- end -}}
 {{- if and (eq $depth (toInt64 0)) (eq $btID "") -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Depth 0 (Root) requires a board template." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Depth 0 (Root) requires a board template.")}}
 {{- end -}}
 {{- $_ := .DB.Exec `
   INSERT INTO hierarchy_levels (hierarchy_template_id, depth, item_type_label, board_template_id)
@@ -360,8 +309,7 @@
   ` $btID $btID $btID $btID -}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" (printf "Saved depth %d level (%s)." $depth $label) -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Saved depth %d level (%s)." $depth $label))}}
 {{end}}
 
 {{define "POST /templates/hierarchies/{id}/levels/{levelId}/delete"}}
@@ -370,19 +318,14 @@
 {{- $levelID := .Req.PathValue "levelId" -}}
 {{- $r := try .DB "QueryVal" `SELECT depth FROM hierarchy_levels WHERE id = ? AND hierarchy_template_id = ?` $levelID $hid -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 404 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy level not found." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 404 "Msg" "Hierarchy level not found.")}}
 {{- end -}}
 {{- if eq (toInt64 $r.Value) (toInt64 0) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Cannot delete depth 0 (Root) level." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Cannot delete depth 0 (Root) level.")}}
 {{- end -}}
 {{- $_ := .DB.Exec `DELETE FROM hierarchy_levels WHERE id = ? AND hierarchy_template_id = ?` $levelID $hid -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" "Hierarchy level removed." -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" "Hierarchy level removed.")}}
 {{end}}
 
 {{define "POST /templates/hierarchies/{id}/activate"}}
@@ -390,9 +333,7 @@
 {{- $hid := .Req.PathValue "id" -}}
 {{- $r := try .DB "QueryRow" `SELECT id, name FROM hierarchy_templates WHERE id = ?` $hid -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 404 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy template not found." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 404 "Msg" "Hierarchy template not found.")}}
 {{- end -}}
 {{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 0` -}}
 {{- $_ := .DB.Exec `UPDATE hierarchy_templates SET is_active = 1 WHERE id = ?` $hid -}}
@@ -423,28 +364,22 @@
   {{- end -}}
 {{- end -}}
 {{- $_ := .DB.Commit -}}
-{{- $_ := .Bus.Publish "board:root" (`{"kind":"board"}`) -}}
-{{- .Vars.Set "studioMsg" (printf "Activated hierarchy \"%s\"." $r.Value.name) -}}
-{{template "studio-respond" .}}
+{{- $_ := .Bus.Publish "board:root" "board" -}}
+{{template "studio-respond" (dict "Dot" . "Msg" (printf "Activated hierarchy \"%s\"." $r.Value.name))}}
 {{end}}
 
 {{define "delete-hierarchy-template-action"}}
 {{- $hid := .Req.PathValue "id" -}}
 {{- $r := try .DB "QueryRow" `SELECT id, is_active FROM hierarchy_templates WHERE id = ?` $hid -}}
 {{- if not $r.OK -}}
-  {{- .Vars.Set "studioStatus" 404 -}}
-  {{- .Vars.Set "studioErr" "Hierarchy template not found." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 404 "Msg" "Hierarchy template not found.")}}
 {{- end -}}
 {{- if eq (toInt64 $r.Value.is_active) (toInt64 1) -}}
-  {{- .Vars.Set "studioStatus" 422 -}}
-  {{- .Vars.Set "studioErr" "Cannot delete the currently active hierarchy template." -}}
-  {{template "studio-error" .}}
+  {{template "studio-error" (dict "Dot" . "Status" 422 "Msg" "Cannot delete the currently active hierarchy template.")}}
 {{- end -}}
 {{- $_ := .DB.Exec `DELETE FROM hierarchy_templates WHERE id = ?` $hid -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "studioMsg" "Hierarchy template deleted." -}}
-{{template "studio-respond" .}}
+{{template "studio-respond" (dict "Dot" . "Msg" "Hierarchy template deleted.")}}
 {{end}}
 
 {{define "DELETE /templates/hierarchies/{id}"}}

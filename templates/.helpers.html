@@ -1,12 +1,5 @@
 {{define "render-markdown"}}
-{{- $doc := markdown . -}}
-{{- sanitizeHtml "ugc" (printf "%s" $doc.Body) -}}
-{{end}}
-
-{{define "rel-time"}}
-{{- $t := . | toDate "2006-01-02T15:04:05Z07:00" -}}
-{{- $rfc1123z := $t | date "Mon, 02 Jan 2006 15:04:05 -0700" -}}
-{{- humanize "time" $rfc1123z -}}
+{{- sanitizeHtml "ugc" (markdown .).Body -}}
 {{end}}
 
 {{define "toast-partial"}}
@@ -19,8 +12,7 @@
 {{end}}
 
 {{define "not-found-page"}}
-{{- .Vars.Set "pageTitle" "Not Found" -}}
-{{template "page-head" .}}
+{{template "page-head" (dict "Dot" . "Title" "Not Found")}}
 <section class="empty-card">
   <h1>404 · Not Found</h1>
   <p class="muted">The requested item or resource does not exist.</p>
@@ -30,14 +22,23 @@
 {{end}}
 
 {{define "error-page"}}
-{{- .Vars.Set "pageTitle" "Error" -}}
-{{template "page-head" .}}
+{{template "page-head" (dict "Dot" .Dot "Title" "Error")}}
 <section class="empty-card">
-  <h1>{{.Vars.Get "errorHeading"}}</h1>
-  <p class="muted">{{.Vars.Get "errorMessage"}}</p>
-  <p><a class="btn btn-primary" href="{{with .Vars.Get "errorBack"}}{{.}}{{else}}/{{end}}">Go back</a></p>
+  <h1>{{.Heading}}</h1>
+  <p class="muted">{{.Message}}</p>
+  <p><a class="btn btn-primary" href="{{with .Back}}{{.}}{{else}}/{{end}}">Go back</a></p>
 </section>
-{{template "page-foot" .}}
+{{template "page-foot" .Dot}}
+{{end}}
+
+{{define "respond-error"}}
+{{- $d := .Dot -}}
+{{- if eq ($d.Req.Header.Get "HX-Request") "true" -}}
+  {{template "toast-partial" (dict "Kind" "error" "Message" .Message)}}
+{{- else -}}
+  {{template "error-page" .}}
+{{- end -}}
+{{$d.Resp.ReturnStatus .Status}}
 {{end}}
 
 {{define "load-active-hierarchy"}}
@@ -46,9 +47,7 @@
 {{end}}
 
 {{define "load-item"}}
-{{- $id := .Vars.Get "itemID" -}}
-{{- if not $id}}{{$id = .Req.PathValue "id"}}{{end -}}
-{{- $r := try .DB "QueryRow" `SELECT * FROM item_details WHERE id = ?` $id -}}
+{{- $r := try .DB "QueryRow" `SELECT * FROM item_details WHERE id = ?` (.Req.PathValue "id") -}}
 {{- if not $r.OK -}}
   {{- if eq (.Req.Header.Get "HX-Request") "true" -}}
     {{.Resp.RespondWith 404 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Item not found."))}}
@@ -60,50 +59,49 @@
 {{end}}
 
 {{define "publish-item-events"}}
-{{- $itemID := .Vars.Get "pubItemID" -}}
-{{- $parentID := .Vars.Get "pubParentID" -}}
-{{- $eventKind := .Vars.Get "pubKind" | default "board" -}}
-{{- $payload := dict "kind" $eventKind "item_id" $itemID | toJSON -}}
-{{- if $itemID -}}
-  {{- $_ := .Bus.Publish (printf "item:%v" $itemID) $payload -}}
+{{- $d := .Dot -}}
+{{- $kind := .Kind | default "board" -}}
+{{- if .ItemID -}}
+  {{- $_ := $d.Bus.Publish (printf "item:%v" .ItemID) $kind -}}
 {{- end -}}
-{{- if $parentID -}}
-  {{- $_ := .Bus.Publish (printf "item:%v" $parentID) $payload -}}
+{{- if .ParentID -}}
+  {{- $_ := $d.Bus.Publish (printf "item:%v" .ParentID) $kind -}}
 {{- else -}}
-  {{- $_ := .Bus.Publish "board:root" $payload -}}
+  {{- $_ := $d.Bus.Publish "board:root" $kind -}}
 {{- end -}}
 {{end}}
 
 {{define "kanban-board"}}
-{{- $parentID := .Vars.Get "boardParentID" -}}
-{{- $btID := .Vars.Get "boardTemplateID" -}}
-{{- $q := .Vars.Get "boardQuery" | default "" | trim -}}
-{{- $filterCol := .Vars.Get "boardFilterCol" | default "" | trim -}}
-{{- $canWrite := .Authz.Can "POST" "/items" -}}
-{{- $bt := .DB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
-{{- $cols := .DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
-{{- $trans := .DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
+{{- $d := .Dot -}}
+{{- $parentID := .ParentID | default "" -}}
+{{- $btID := .BoardTemplateID -}}
+{{- $q := .Query | default "" | trim -}}
+{{- $filterCol := .FilterCol | default "" | trim -}}
+{{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+{{- $bt := $d.DB.QueryRow `SELECT id, name, description, strict_progression FROM board_templates WHERE id = ?` $btID -}}
+{{- $cols := $d.DB.QueryRows `SELECT id, name, position, color, is_done FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $btID | collect -}}
+{{- $trans := $d.DB.QueryRows `SELECT from_column_id, to_column_id FROM board_transitions WHERE board_template_id = ?` $btID | collect -}}
 {{- $like := printf "%%%s%%" $q -}}
 {{- $items := list -}}
 {{- if $parentID -}}
   {{- if and (ne $q "") (ne $filterCol "") -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $filterCol $like $like | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $filterCol $like $like | collect -}}
   {{- else if ne $q "" -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $like $like | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $parentID $like $like | collect -}}
   {{- else if ne $filterCol "" -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? ORDER BY position ASC, id ASC` $parentID $filterCol | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? AND column_id = ? ORDER BY position ASC, id ASC` $parentID $filterCol | collect -}}
   {{- else -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? ORDER BY position ASC, id ASC` $parentID | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id = ? ORDER BY position ASC, id ASC` $parentID | collect -}}
   {{- end -}}
 {{- else -}}
   {{- if and (ne $q "") (ne $filterCol "") -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $filterCol $like $like | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $filterCol $like $like | collect -}}
   {{- else if ne $q "" -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $like $like | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND (title LIKE ? OR description LIKE ?) ORDER BY position ASC, id ASC` $like $like | collect -}}
   {{- else if ne $filterCol "" -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? ORDER BY position ASC, id ASC` $filterCol | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL AND column_id = ? ORDER BY position ASC, id ASC` $filterCol | collect -}}
   {{- else -}}
-    {{- $items = .DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL ORDER BY position ASC, id ASC` | collect -}}
+    {{- $items = $d.DB.QueryRows `SELECT * FROM item_details WHERE parent_id IS NULL ORDER BY position ASC, id ASC` | collect -}}
   {{- end -}}
 {{- end -}}
 {{- $boardURL := "/board" -}}
@@ -114,6 +112,13 @@
 {{- end -}}
 <section id="board-area"
          class="board-area"
+         {{- if not $parentID}}
+         hx-get="/board"
+         hx-include="find .board-filter"
+         hx-trigger="board from:body delay:120ms"
+         hx-target="#board-area"
+         hx-swap="outerMorph"
+         {{- end}}
          data-board-url="{{$boardURL}}"
          data-strict="{{$bt.strict_progression}}"
          data-transitions="{{$trans | toJSON}}">
@@ -239,10 +244,11 @@
 {{end}}
 
 {{define "item-header-section"}}
-{{- $item := .Vars.Get "item" -}}
-{{- $hier := .Vars.Get "activeHierarchy" -}}
-{{- $canWrite := .Authz.Can "POST" "/items" -}}
-{{- $ancestors := .DB.QueryRows `
+{{- $d := .Dot -}}
+{{- $item := .Item -}}
+{{- $hier := .Hier -}}
+{{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+{{- $ancestors := $d.DB.QueryRows `
   WITH RECURSIVE anc(id, parent_id, title, lvl) AS (
     SELECT id, parent_id, title, 0 FROM items WHERE id = ?
     UNION ALL
@@ -252,14 +258,18 @@
   )
   SELECT id, title FROM anc WHERE lvl > 0 ORDER BY lvl DESC
 ` $item.id | collect -}}
-{{- $siblingCols := .DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id | collect -}}
-{{- $allBoards := .DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` | collect -}}
+{{- $siblingCols := $d.DB.QueryRows `SELECT id, name FROM board_columns WHERE board_template_id = ? ORDER BY position ASC, id ASC` $item.parent_board_template_id | collect -}}
+{{- $allBoards := $d.DB.QueryRows `SELECT id, name FROM board_templates ORDER BY id ASC` | collect -}}
 {{- $effBoardName := "" -}}
 {{- if $item.effective_board_template_id -}}
-  {{- $r := try .DB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}
+  {{- $r := try $d.DB "QueryVal" `SELECT name FROM board_templates WHERE id = ?` $item.effective_board_template_id -}}
   {{- if $r.OK}}{{$effBoardName = printf "%v" $r.Value}}{{end -}}
 {{- end -}}
-<header id="item-header" class="item-header">
+<header id="item-header" class="item-header"
+        hx-get="/items/{{$item.id}}/header"
+        hx-trigger="item from:body delay:120ms, board from:body delay:120ms"
+        hx-target="#item-header"
+        hx-swap="outerMorph">
   <nav class="breadcrumbs" aria-label="Breadcrumb">
     <a href="/">Root</a>
     {{- range $ancestors}}
@@ -279,7 +289,7 @@
           <span class="col-dot" style="background-color: {{$item.column_color}}"></span>
           {{$item.column_name}}
         </span>
-        <span class="muted small">by @{{$item.created_by}} · {{template "rel-time" $item.created_at}}</span>
+        <span class="muted small">by @{{$item.created_by}} · {{humanize "time" $item.created_at}}</span>
       </div>
       <h1 class="item-heading">{{$item.title}}</h1>
     </div>
@@ -374,10 +384,18 @@
 {{end}}
 
 {{define "item-description-section"}}
-{{- $item := .Vars.Get "item" -}}
-{{- $edit := .Vars.Get "editDescription" -}}
-{{- $canWrite := .Authz.Can "POST" "/items" -}}
-<section id="description-section" class="panel description-panel{{if and (eq $item.description "") (not $edit)}} description-empty{{end}}">
+{{- $d := .Dot -}}
+{{- $item := .Item -}}
+{{- $edit := .Edit -}}
+{{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+<section id="description-section"
+         class="panel description-panel{{if and (eq $item.description "") (not $edit)}} description-empty{{end}}"
+         {{- if not $edit}}
+         hx-get="/items/{{$item.id}}/description"
+         hx-trigger="description from:body delay:120ms"
+         hx-target="#description-section"
+         hx-swap="outerMorph"
+         {{- end}}>
   {{- if and $edit $canWrite}}
   <div class="panel-head">
     <h2>Description</h2>
@@ -414,16 +432,20 @@
 {{end}}
 
 {{define "item-child-board-wrapper"}}
-{{- $item := .Vars.Get "item" -}}
-{{- $hier := .Vars.Get "activeHierarchy" -}}
-{{- $canWrite := .Authz.Can "POST" "/items" -}}
-<div id="child-board-wrapper" class="child-board-wrapper">
+{{- $d := .Dot -}}
+{{- $item := .Item -}}
+{{- $hier := .Hier -}}
+{{- $canWrite := $d.Authz.Can "POST" "/items" -}}
+<div id="child-board-wrapper" class="child-board-wrapper"
+     hx-get="/items/{{$item.id}}/board?wrap=1"
+     hx-include="find .board-filter"
+     hx-trigger="board from:body delay:120ms"
+     hx-target="#child-board-wrapper"
+     hx-swap="outerMorph">
   {{- if $item.effective_board_template_id}}
-  {{- .Vars.Set "boardParentID" (printf "%v" $item.id) -}}
-  {{- .Vars.Set "boardTemplateID" $item.effective_board_template_id -}}
-  {{template "kanban-board" .}}
+  {{template "kanban-board" (dict "Dot" $d "ParentID" (printf "%v" $item.id) "BoardTemplateID" $item.effective_board_template_id "Query" .Query "FilterCol" .FilterCol)}}
   {{- else if and $canWrite (eq (toInt64 $hier.allow_break_hierarchy) (toInt64 1))}}
-  {{- $defaultBoard := .DB.QueryRow `SELECT id, name FROM board_templates ORDER BY id ASC LIMIT 1` -}}
+  {{- $defaultBoard := $d.DB.QueryRow `SELECT id, name FROM board_templates ORDER BY id ASC LIMIT 1` -}}
   <div class="leaf-board-prompt">
     <span class="muted small">Need sub-tasks for this item? Turn it into a recursive kanban board.</span>
     <form method="POST" action="/items/{{$item.id}}/board" hx-post="/items/{{$item.id}}/board" hx-target="#child-board-wrapper" hx-swap="outerMorph" class="inline-form">
@@ -437,15 +459,16 @@
 {{end}}
 
 {{define "comment-card"}}
-{{- $c := .Vars.Get "comment" -}}
-{{- $edit := .Vars.Get "editComment" -}}
-{{- $canEdit := .Authz.Can "POST" (printf "/comments/%v" $c.id) -}}
-{{- $canDelete := .Authz.Can "DELETE" (printf "/comments/%v" $c.id) -}}
+{{- $d := .Dot -}}
+{{- $c := .Comment -}}
+{{- $edit := .Edit -}}
+{{- $canEdit := $d.Authz.Can "POST" (printf "/comments/%v" $c.id) -}}
+{{- $canDelete := $d.Authz.Can "DELETE" (printf "/comments/%v" $c.id) -}}
 <article id="comment-{{$c.id}}" class="comment-card">
   <div class="comment-head">
     <div class="comment-meta">
       <strong>@{{$c.author}}</strong>
-      <span class="muted small">{{template "rel-time" $c.created_at}}</span>
+      <span class="muted small">{{humanize "time" $c.created_at}}</span>
       {{- if ne $c.updated_at $c.created_at}}
       <span class="muted small">(edited)</span>
       {{- end}}
@@ -482,19 +505,22 @@
 {{end}}
 
 {{define "item-comments-section"}}
-{{- $item := .Vars.Get "item" -}}
-{{- $comments := .DB.QueryRows `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE item_id = ? ORDER BY created_at ASC, id ASC` $item.id | collect -}}
-{{- $canComment := .Authz.Can "POST" (printf "/items/%v/comments" $item.id) -}}
-<section id="comments-section" class="panel comments-panel">
+{{- $d := .Dot -}}
+{{- $item := .Item -}}
+{{- $comments := $d.DB.QueryRows `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE item_id = ? ORDER BY created_at ASC, id ASC` $item.id | collect -}}
+{{- $canComment := $d.Authz.Can "POST" (printf "/items/%v/comments" $item.id) -}}
+<section id="comments-section" class="panel comments-panel"
+         hx-get="/items/{{$item.id}}/comments"
+         hx-trigger="comments[!document.activeElement?.closest('#comments-section')] from:body delay:120ms"
+         hx-target="#comments-section"
+         hx-swap="outerMorph">
   <div class="panel-head">
     <h2>Comments <span class="count-badge">{{len $comments}}</span></h2>
   </div>
 
   <div class="comments-list">
     {{- range $c := $comments}}
-      {{- $.Vars.Set "comment" $c -}}
-      {{- $.Vars.Set "editComment" false -}}
-      {{template "comment-card" $}}
+      {{template "comment-card" (dict "Dot" $d "Comment" $c "Edit" false)}}
     {{- else}}
     <p class="muted small">No comments yet.</p>
     {{- end}}

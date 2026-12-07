@@ -2,15 +2,12 @@
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-active-hierarchy" . -}}
 {{- template "load-item" . -}}
+{{- $hier := .Vars.Get "activeHierarchy" -}}
 {{- $item := .Vars.Get "item" -}}
-{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
-{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
-{{- if $item.effective_board_template_id -}}
-  {{- .Vars.Set "boardParentID" (printf "%v" $item.id) -}}
-  {{- .Vars.Set "boardTemplateID" $item.effective_board_template_id -}}
-  {{template "kanban-board" .}}
+{{- if or (eq (.Req.FormValue "wrap") "1") (not $item.effective_board_template_id) -}}
+  {{template "item-child-board-wrapper" (dict "Dot" . "Item" $item "Hier" $hier "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
 {{- else -}}
-  {{template "item-child-board-wrapper" .}}
+  {{template "kanban-board" (dict "Dot" . "ParentID" (printf "%v" $item.id) "BoardTemplateID" $item.effective_board_template_id "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
 {{- end -}}
 {{end}}
 
@@ -18,20 +15,19 @@
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-active-hierarchy" . -}}
 {{- template "load-item" . -}}
-{{template "item-header-section" .}}
+{{template "item-header-section" (dict "Dot" . "Item" (.Vars.Get "item") "Hier" (.Vars.Get "activeHierarchy"))}}
 {{end}}
 
 {{define "GET /items/{id}/description"}}
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-item" . -}}
-{{- .Vars.Set "editDescription" (eq (.Req.FormValue "edit") "1") -}}
-{{template "item-description-section" .}}
+{{template "item-description-section" (dict "Dot" . "Item" (.Vars.Get "item") "Edit" (eq (.Req.FormValue "edit") "1"))}}
 {{end}}
 
 {{define "GET /items/{id}/comments"}}
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-item" . -}}
-{{template "item-comments-section" .}}
+{{template "item-comments-section" (dict "Dot" . "Item" (.Vars.Get "item"))}}
 {{end}}
 
 {{define "SSE /items/{id}/events"}}
@@ -40,7 +36,7 @@
 {{- $ch := .Bus.Subscribe $topic -}}
 {{- .Flush.SendSSE "connected" $topic -}}
 {{- range $ch -}}
-  {{- $.Flush.SendSSE "update" . -}}
+  {{- $.Flush.SendSSE . "1" -}}
 {{- end -}}
 {{end}}
 
@@ -54,14 +50,7 @@
 {{- $desc := .Req.FormValue "description" | trim -}}
 {{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- if eq $title "" -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Item title is required."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Validation Error" -}}
-    {{- .Vars.Set "errorMessage" "Item title is required." -}}
-    {{- .Vars.Set "errorBack" (ternary (printf "/items/%s" $parentID) "/" (ne $parentID "")) -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Validation Error" "Message" "Item title is required." "Back" (ternary (printf "/items/%s" $parentID) "/" (ne $parentID "")))}}
 {{- end -}}
 
 {{- $targetBT := "" -}}
@@ -75,14 +64,7 @@
     {{- end -}}
   {{- end -}}
   {{- if not $pr.Value.effective_board_template_id -}}
-    {{- if $isHX -}}
-      {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Parent item does not have an active child board."))}}
-    {{- else -}}
-      {{- .Vars.Set "errorHeading" "422 · No Child Board" -}}
-      {{- .Vars.Set "errorMessage" "Enable a child board on this item before adding children." -}}
-      {{- .Vars.Set "errorBack" (printf "/items/%s" $parentID) -}}
-      {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-    {{- end -}}
+    {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · No Child Board" "Message" "Parent item does not have an active child board." "Back" (printf "/items/%s" $parentID))}}
   {{- end -}}
   {{- $targetBT = $pr.Value.effective_board_template_id -}}
 {{- else -}}
@@ -102,13 +84,7 @@
 {{- else -}}
   {{- $validCol := .DB.QueryVal `SELECT COUNT(*) FROM board_columns WHERE id = ? AND board_template_id = ?` $colID $targetBT | toInt64 -}}
   {{- if eq $validCol (toInt64 0) -}}
-    {{- if $isHX -}}
-      {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Selected column does not belong to this board."))}}
-    {{- else -}}
-      {{- .Vars.Set "errorHeading" "422 · Invalid Column" -}}
-      {{- .Vars.Set "errorMessage" "Selected column does not belong to this board." -}}
-      {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-    {{- end -}}
+    {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Invalid Column" "Message" "Selected column does not belong to this board.")}}
   {{- end -}}
 {{- end -}}
 
@@ -126,17 +102,10 @@
 ` $parentID $colID $nextPos $title $desc .Authz.User -}}
 
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $newID -}}
-{{- .Vars.Set "pubParentID" $parentID -}}
-{{- .Vars.Set "pubKind" "board" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $newID "ParentID" $parentID "Kind" "board") -}}
 
 {{- if $isHX -}}
-  {{- .Vars.Set "boardParentID" $parentID -}}
-  {{- .Vars.Set "boardTemplateID" $targetBT -}}
-  {{- .Vars.Set "boardQuery" "" -}}
-  {{- .Vars.Set "boardFilterCol" "" -}}
-  {{template "kanban-board" .}}
+  {{template "kanban-board" (dict "Dot" . "ParentID" $parentID "BoardTemplateID" $targetBT)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" (printf "Created \"%s\"" $title))}}
 {{- else -}}
   {{- $dest := "/" -}}
@@ -152,28 +121,17 @@
 {{- template "load-item" . -}}
 {{- $item := .Vars.Get "item" -}}
 {{- $title := .Req.FormValue "title" | trim -}}
-{{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- if eq $title "" -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Title cannot be empty."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Validation Error" -}}
-    {{- .Vars.Set "errorMessage" "Title cannot be empty." -}}
-    {{- .Vars.Set "errorBack" (printf "/items/%v" $item.id) -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Validation Error" "Message" "Title cannot be empty." "Back" (printf "/items/%v" $item.id))}}
 {{- end -}}
 
 {{- $_ := .DB.Exec `UPDATE items SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $title $item.id -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "item" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "item") -}}
 
-{{- if $isHX -}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
   {{- template "load-item" . -}}
-  {{template "item-header-section" .}}
+  {{template "item-header-section" (dict "Dot" . "Item" (.Vars.Get "item") "Hier" (.Vars.Get "activeHierarchy"))}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Item title updated.")}}
 {{- else -}}
   {{.Resp.AddHeader "Location" (printf "/items/%v" $item.id)}}
@@ -186,18 +144,13 @@
 {{- template "load-item" . -}}
 {{- $item := .Vars.Get "item" -}}
 {{- $desc := .Req.FormValue "description" -}}
-{{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- $_ := .DB.Exec `UPDATE items SET description = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $desc $item.id -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "description" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "description") -}}
 
-{{- if $isHX -}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
   {{- template "load-item" . -}}
-  {{- .Vars.Set "editDescription" false -}}
-  {{template "item-description-section" .}}
+  {{template "item-description-section" (dict "Dot" . "Item" (.Vars.Get "item") "Edit" false)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Description saved.")}}
 {{- else -}}
   {{.Resp.AddHeader "Location" (printf "/items/%v" $item.id)}}
@@ -218,23 +171,11 @@
 
 {{- $targetColRes := try .DB "QueryRow" `SELECT id, name, board_template_id FROM board_columns WHERE id = ?` $targetColStr -}}
 {{- if not $targetColRes.OK -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Target column does not exist."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Invalid Column" -}}
-    {{- .Vars.Set "errorMessage" "Target column does not exist." -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Invalid Column" "Message" "Target column does not exist.")}}
 {{- end -}}
 {{- $targetCol := $targetColRes.Value -}}
 {{- if ne (toInt64 $targetCol.board_template_id) (toInt64 $item.parent_board_template_id) -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Target column belongs to a different board template."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Invalid Column" -}}
-    {{- .Vars.Set "errorMessage" "Target column belongs to a different board template." -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Invalid Column" "Message" "Target column belongs to a different board template.")}}
 {{- end -}}
 
 {{- $oldColID := toInt64 $item.column_id -}}
@@ -245,14 +186,7 @@
     {{- $allowed := .DB.QueryVal `SELECT COUNT(*) FROM board_transitions WHERE board_template_id = ? AND from_column_id = ? AND to_column_id = ?` $item.parent_board_template_id $oldColID $newColID | toInt64 -}}
     {{- if eq $allowed (toInt64 0) -}}
       {{- $msg := printf "Strict workflow: transition from %s to %s is not allowed." $item.column_name $targetCol.name -}}
-      {{- if $isHX -}}
-        {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" $msg))}}
-      {{- else -}}
-        {{- .Vars.Set "errorHeading" "422 · Disallowed Transition" -}}
-        {{- .Vars.Set "errorMessage" $msg -}}
-        {{- .Vars.Set "errorBack" (printf "/items/%v" $item.id) -}}
-        {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-      {{- end -}}
+      {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Disallowed Transition" "Message" $msg "Back" (printf "/items/%v" $item.id))}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
@@ -324,24 +258,17 @@
 {{- end -}}
 
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "board" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "board") -}}
 
 {{- if $isHX -}}
   {{- if eq $fromPage "item" -}}
     {{- template "load-item" . -}}
-    {{template "item-header-section" .}}
+    {{template "item-header-section" (dict "Dot" . "Item" (.Vars.Get "item") "Hier" (.Vars.Get "activeHierarchy"))}}
     {{template "toast-partial" (dict "Kind" "success" "Message" (printf "Moved to %s" $targetCol.name))}}
   {{- else -}}
     {{- $parentStr := "" -}}
     {{- if $item.parent_id}}{{$parentStr = printf "%v" $item.parent_id}}{{end -}}
-    {{- .Vars.Set "boardParentID" $parentStr -}}
-    {{- .Vars.Set "boardTemplateID" $item.parent_board_template_id -}}
-    {{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
-    {{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
-    {{template "kanban-board" .}}
+    {{template "kanban-board" (dict "Dot" . "ParentID" $parentStr "BoardTemplateID" $item.parent_board_template_id "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
     {{- if ne $oldColID $newColID -}}
       {{template "toast-partial" (dict "Kind" "success" "Message" (printf "Moved \"%s\" to %s" $item.title $targetCol.name))}}
     {{- else -}}
@@ -366,17 +293,9 @@
 {{- template "load-item" . -}}
 {{- $hier := .Vars.Get "activeHierarchy" -}}
 {{- $item := .Vars.Get "item" -}}
-{{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- if eq (toInt64 $hier.allow_break_hierarchy) (toInt64 0) -}}
   {{- $msg := printf "Hierarchy \"%s\" does not allow per-item board overrides." $hier.name -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 403 (.X.Template "toast-partial" (dict "Kind" "error" "Message" $msg))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "403 · Hierarchy Locked" -}}
-    {{- .Vars.Set "errorMessage" $msg -}}
-    {{- .Vars.Set "errorBack" (printf "/items/%v" $item.id) -}}
-    {{.Resp.RespondWith 403 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 403 "Heading" "403 · Hierarchy Locked" "Message" $msg "Back" (printf "/items/%v" $item.id))}}
 {{- end -}}
 
 {{- $action := .Req.FormValue "action" | trim -}}
@@ -392,13 +311,7 @@
   {{- end -}}
   {{- $exists := .DB.QueryVal `SELECT COUNT(*) FROM board_templates WHERE id = ?` $btID | toInt64 -}}
   {{- if eq $exists (toInt64 0) -}}
-    {{- if $isHX -}}
-      {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Selected board template does not exist."))}}
-    {{- else -}}
-      {{- .Vars.Set "errorHeading" "422 · Invalid Board Template" -}}
-      {{- .Vars.Set "errorMessage" "Selected board template does not exist." -}}
-      {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-    {{- end -}}
+    {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Invalid Board Template" "Message" "Selected board template does not exist.")}}
   {{- end -}}
   {{- $newMode = "enabled" -}}
   {{- $newOverrideBT = $btID -}}
@@ -414,13 +327,7 @@
   {{- end -}}
   {{- $toastMsg = "Child board reset to hierarchy default." -}}
 {{- else -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 400 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Unknown board action."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "400 · Bad Request" -}}
-    {{- .Vars.Set "errorMessage" "Unknown board action." -}}
-    {{.Resp.RespondWith 400 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 400 "Heading" "400 · Bad Request" "Message" "Unknown board action.")}}
 {{- end -}}
 
 {{- $_ := .DB.Exec `
@@ -463,16 +370,14 @@
 {{- end -}}
 
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "board" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "board") -}}
 
-{{- if $isHX -}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
   {{- template "load-item" . -}}
-  {{template "item-child-board-wrapper" .}}
+  {{- $fresh := .Vars.Get "item" -}}
+  {{template "item-child-board-wrapper" (dict "Dot" . "Item" $fresh "Hier" $hier)}}
   <hx-partial hx-target="#item-header" hx-swap="outerMorph">
-    {{template "item-header-section" .}}
+    {{template "item-header-section" (dict "Dot" . "Item" $fresh "Hier" $hier)}}
   </hx-partial>
   {{template "toast-partial" (dict "Kind" "success" "Message" $toastMsg)}}
 {{- else -}}
@@ -488,10 +393,7 @@
 {{- if $item.parent_id}}{{$dest = printf "/items/%v" $item.parent_id}}{{end -}}
 {{- $_ := .DB.Exec `DELETE FROM items WHERE id = ?` $item.id -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "board" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "board") -}}
 {{- if eq (.Req.Header.Get "HX-Request") "true" -}}
   {{.Resp.AddHeader "HX-Redirect" $dest}}
   {{.Resp.RespondWith 200 ""}}
@@ -516,28 +418,17 @@
 {{- template "load-item" . -}}
 {{- $item := .Vars.Get "item" -}}
 {{- $body := .Req.FormValue "body" | trim -}}
-{{- $isHX := eq (.Req.Header.Get "HX-Request") "true" -}}
 {{- if eq $body "" -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Comment cannot be empty."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Validation Error" -}}
-    {{- .Vars.Set "errorMessage" "Comment cannot be empty." -}}
-    {{- .Vars.Set "errorBack" (printf "/items/%v" $item.id) -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Validation Error" "Message" "Comment cannot be empty." "Back" (printf "/items/%v" $item.id))}}
 {{- end -}}
 
 {{- $_ := .DB.Exec `INSERT INTO comments (item_id, author, body) VALUES (?, ?, ?)` $item.id .Authz.User $body -}}
 {{- /* Commit before rendering so .Authz.Can queries see the newly inserted comment */ -}}
 {{- $_ := .DB.Commit -}}
-{{- .Vars.Set "pubItemID" $item.id -}}
-{{- .Vars.Set "pubParentID" $item.parent_id -}}
-{{- .Vars.Set "pubKind" "comments" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $item.id "ParentID" $item.parent_id "Kind" "comments") -}}
 
-{{- if $isHX -}}
-  {{template "item-comments-section" .}}
+{{- if eq (.Req.Header.Get "HX-Request") "true" -}}
+  {{template "item-comments-section" (dict "Dot" . "Item" $item)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Comment added.")}}
 {{- else -}}
   {{.Resp.AddHeader "Location" (printf "/items/%v#comments-section" $item.id)}}
@@ -555,14 +446,12 @@
 {{- if not $r.OK -}}
   {{.Resp.RespondWith 404 (.X.Template "not-found-page" .)}}
 {{- end -}}
-{{- .Vars.Set "comment" $r.Value -}}
-{{- .Vars.Set "editComment" true -}}
+{{- $arg := dict "Dot" . "Comment" $r.Value "Edit" true -}}
 {{- if eq (.Req.Header.Get "HX-Request") "true" -}}
-  {{template "comment-card" .}}
+  {{template "comment-card" $arg}}
 {{- else -}}
-  {{- .Vars.Set "pageTitle" "Edit comment" -}}
-  {{template "page-head" .}}
-  <div class="item-page">{{template "comment-card" .}}</div>
+  {{template "page-head" (dict "Dot" . "Title" "Edit comment")}}
+  <div class="item-page">{{template "comment-card" $arg}}</div>
   {{template "page-foot" .}}
 {{- end -}}
 {{end}}
@@ -585,29 +474,17 @@
 {{- $c := $r.Value -}}
 {{- $body := .Req.FormValue "body" | trim -}}
 {{- if eq $body "" -}}
-  {{- if $isHX -}}
-    {{.Resp.RespondWith 422 (.X.Template "toast-partial" (dict "Kind" "error" "Message" "Comment cannot be empty."))}}
-  {{- else -}}
-    {{- .Vars.Set "errorHeading" "422 · Validation Error" -}}
-    {{- .Vars.Set "errorMessage" "Comment cannot be empty." -}}
-    {{- .Vars.Set "errorBack" (printf "/items/%v" $c.item_id) -}}
-    {{.Resp.RespondWith 422 (.X.Template "error-page" .)}}
-  {{- end -}}
+  {{template "respond-error" (dict "Dot" . "Status" 422 "Heading" "422 · Validation Error" "Message" "Comment cannot be empty." "Back" (printf "/items/%v" $c.item_id))}}
 {{- end -}}
 
 {{- $_ := .DB.Exec `UPDATE comments SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?` $body $c.id -}}
 {{- $_ := .DB.Commit -}}
 {{- $itemRow := .DB.QueryRow `SELECT parent_id FROM items WHERE id = ?` $c.item_id -}}
-{{- .Vars.Set "pubItemID" $c.item_id -}}
-{{- .Vars.Set "pubParentID" $itemRow.parent_id -}}
-{{- .Vars.Set "pubKind" "comments" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $c.item_id "ParentID" $itemRow.parent_id "Kind" "comments") -}}
 
 {{- if $isHX -}}
   {{- $updated := .DB.QueryRow `SELECT id, item_id, author, body, created_at, updated_at FROM comments WHERE id = ?` $c.id -}}
-  {{- .Vars.Set "comment" $updated -}}
-  {{- .Vars.Set "editComment" false -}}
-  {{template "comment-card" .}}
+  {{template "comment-card" (dict "Dot" . "Comment" $updated "Edit" false)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Comment updated.")}}
 {{- else -}}
   {{.Resp.AddHeader "Location" (printf "/items/%v#comment-%v" $c.item_id $c.id)}}
@@ -629,14 +506,10 @@
 {{- $_ := .DB.Exec `DELETE FROM comments WHERE id = ?` $c.id -}}
 {{- $_ := .DB.Commit -}}
 {{- $itemRow := .DB.QueryRow `SELECT * FROM item_details WHERE id = ?` $c.item_id -}}
-{{- .Vars.Set "pubItemID" $c.item_id -}}
-{{- .Vars.Set "pubParentID" $itemRow.parent_id -}}
-{{- .Vars.Set "pubKind" "comments" -}}
-{{- template "publish-item-events" . -}}
+{{- template "publish-item-events" (dict "Dot" . "ItemID" $c.item_id "ParentID" $itemRow.parent_id "Kind" "comments") -}}
 
 {{- if $isHX -}}
-  {{- .Vars.Set "item" $itemRow -}}
-  {{template "item-comments-section" .}}
+  {{template "item-comments-section" (dict "Dot" . "Item" $itemRow)}}
   {{template "toast-partial" (dict "Kind" "success" "Message" "Comment deleted.")}}
 {{- else -}}
   {{.Resp.AddHeader "Location" (printf "/items/%v#comments-section" $c.item_id)}}

@@ -1,6 +1,5 @@
 {{- meta "authz" "allow viewer" -}}
-{{- .Vars.Set "pageTitle" "Board & Hierarchy Templates" -}}
-{{template "page-head" .}}
+{{template "page-head" (dict "Dot" . "Title" "Board & Hierarchy Templates")}}
 <div class="templates-page">
   <header class="workspace-header">
     <div>

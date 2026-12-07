@@ -1,20 +1,13 @@
 {{- meta "authz" "allow viewer" -}}
 {{- template "load-active-hierarchy" . -}}
 {{- template "load-item" . -}}
+{{- $hier := .Vars.Get "activeHierarchy" -}}
 {{- $item := .Vars.Get "item" -}}
-{{- .Vars.Set "pageTitle" $item.title -}}
-{{- .Vars.Set "sseURL" (printf "/items/%v/events" $item.id) -}}
-{{- .Vars.Set "sseRefreshURL" (printf "/items/%v/board" $item.id) -}}
-{{- .Vars.Set "sseCommentsURL" (printf "/items/%v/comments" $item.id) -}}
-{{- .Vars.Set "sseDescURL" (printf "/items/%v/description" $item.id) -}}
-{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
-{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
-{{- .Vars.Set "editDescription" (eq (.Req.FormValue "edit_desc") "1") -}}
-{{template "page-head" .}}
+{{template "page-head" (dict "Dot" . "Title" $item.title "SSEURL" (printf "/items/%v/events" $item.id))}}
 <div class="item-page">
-  {{template "item-header-section" .}}
-  {{template "item-description-section" .}}
-  {{template "item-child-board-wrapper" .}}
-  {{template "item-comments-section" .}}
+  {{template "item-header-section" (dict "Dot" . "Item" $item "Hier" $hier)}}
+  {{template "item-description-section" (dict "Dot" . "Item" $item "Edit" (eq (.Req.FormValue "edit_desc") "1"))}}
+  {{template "item-child-board-wrapper" (dict "Dot" . "Item" $item "Hier" $hier "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
+  {{template "item-comments-section" (dict "Dot" . "Item" $item)}}
 </div>
 {{template "page-foot" .}}

@@ -13,14 +13,7 @@
 {{- if not $btID -}}
   {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
 {{- end -}}
-{{- .Vars.Set "pageTitle" $rootLabel -}}
-{{- .Vars.Set "sseURL" "/events" -}}
-{{- .Vars.Set "sseRefreshURL" "/board" -}}
-{{- .Vars.Set "boardParentID" "" -}}
-{{- .Vars.Set "boardTemplateID" $btID -}}
-{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
-{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
-{{template "page-head" .}}
+{{template "page-head" (dict "Dot" . "Title" $rootLabel "SSEURL" "/events")}}
 <header class="workspace-header">
   <div>
     <h1>{{$rootLabel}}</h1>
@@ -37,7 +30,7 @@
     <a href="/templates" class="btn btn-sm">Board &amp; Hierarchy Templates</a>
   </div>
 </header>
-{{template "kanban-board" .}}
+{{template "kanban-board" (dict "Dot" . "ParentID" "" "BoardTemplateID" $btID "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
 {{template "page-foot" .}}
 
 {{define "GET /board"}}
@@ -54,11 +47,7 @@
 {{- if not $btID -}}
   {{- $btID = .DB.QueryVal `SELECT id FROM board_templates ORDER BY id ASC LIMIT 1` -}}
 {{- end -}}
-{{- .Vars.Set "boardParentID" "" -}}
-{{- .Vars.Set "boardTemplateID" $btID -}}
-{{- .Vars.Set "boardQuery" (.Req.FormValue "q") -}}
-{{- .Vars.Set "boardFilterCol" (.Req.FormValue "col") -}}
-{{template "kanban-board" .}}
+{{template "kanban-board" (dict "Dot" . "ParentID" "" "BoardTemplateID" $btID "Query" (.Req.FormValue "q") "FilterCol" (.Req.FormValue "col"))}}
 {{end}}
 
 {{define "SSE /events"}}
@@ -66,6 +55,6 @@
 {{- $ch := .Bus.Subscribe "board:root" -}}
 {{- .Flush.SendSSE "connected" "board:root" -}}
 {{- range $ch -}}
-  {{- $.Flush.SendSSE "update" . -}}
+  {{- $.Flush.SendSSE . "1" -}}
 {{- end -}}
 {{end}}
