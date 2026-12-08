@@ -206,9 +206,5 @@
 
 {{define "SSE /events"}}
 {{- meta "authz" "allow viewer" -}}
-{{- $ch := .Bus.Subscribe "board:root" -}}
-{{- .Flush.SendSSE "connected" "board:root" -}}
-{{- range $ch -}}
-  {{- $.Flush.SendSSE . "1" -}}
-{{- end -}}
+{{- range .Bus.Subscribe "board:root" -}}{{$.Flush.SendSSE . "1"}}{{- end -}}
 {{end}}

@@ -32,12 +32,7 @@
 
 {{define "SSE /items/{id}/events"}}
 {{- meta "authz" "allow viewer" -}}
-{{- $topic := printf "item:%s" (.Req.PathValue "id") -}}
-{{- $ch := .Bus.Subscribe $topic -}}
-{{- .Flush.SendSSE "connected" $topic -}}
-{{- range $ch -}}
-  {{- $.Flush.SendSSE . "1" -}}
-{{- end -}}
+{{- range .Bus.Subscribe (printf "item:%s" (.Req.PathValue "id")) -}}{{$.Flush.SendSSE . "1"}}{{- end -}}
 {{end}}
 
 {{define "POST /items"}}

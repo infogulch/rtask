@@ -1,6 +1,6 @@
 # rtask
 
-A recursive kanban task and issue manager built purely with [`xtemplate`](https://github.com/infogulch/xtemplate) (`v0.15.1` Caddy module), SQLite, and [HTMX 4](https://four.htmx.org) (`4.0.2` + `hx-sse`)—with zero custom Go code.
+A recursive kanban task and issue manager built purely with [`xtemplate`](https://github.com/infogulch/xtemplate) (`v0.15.2` Caddy module), SQLite, and [HTMX 4](https://four.htmx.org) (`4.0.2` + `hx-sse`)—with zero custom Go code.
 
 Every item is a hybrid issue page (breadcrumbs, editable Markdown description, chronological Markdown comments) and an optional kanban board for its children, recursively to any depth.
 
@@ -23,7 +23,7 @@ mise trust
 mise install
 ```
 
-`mise install` installs Go, `xcaddy`, and `xtemplate` (`v0.15.1`), then automatically runs `build-caddy` to compile `.bin/caddy` with `github.com/infogulch/xtemplate/caddy/standard@v0.15.1` and adds `.bin` to `PATH`.
+`mise install` installs Go, `xcaddy`, and `xtemplate` (`v0.15.2`), then automatically runs `build-caddy` to compile `.bin/caddy` with `github.com/infogulch/xtemplate/caddy/standard@v0.15.2` and adds `.bin` to `PATH`.
 
 ### 2. Run `rtask`
 

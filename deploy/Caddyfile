@@ -2,7 +2,7 @@
 #
 # Build Caddy with both xtemplate and caddy-security:
 #   xcaddy build v2.11.9 \
-#     --with github.com/infogulch/xtemplate/caddy/standard@v0.15.1 \
+#     --with github.com/infogulch/xtemplate/caddy/standard@v0.15.2 \
 #     --with github.com/greenpau/caddy-security
 #
 # Required environment variables:

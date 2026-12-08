@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive end-to-end test suite for rtask on Caddy + xtemplate v0.15.1.
+"""Comprehensive end-to-end test suite for rtask on Caddy + xtemplate v0.15.2.
 
 Exercises:
   1. Static assets (public access, SRI hashes in HTML, gzip precompression)
@@ -215,6 +215,11 @@ def test_sse_stream(port, path, headers, trigger_fn, expected_kind):
                 errors.append(f"SSE {path} status={resp.status}")
                 connected.set()
                 return
+            if "text/event-stream" not in (resp.getheader("Content-Type") or ""):
+                errors.append(f"SSE {path} unexpected Content-Type={resp.getheader('Content-Type')}")
+                connected.set()
+                return
+            connected.set()
             event_name = None
             while True:
                 line = resp.readline()
@@ -226,9 +231,7 @@ def test_sse_stream(port, path, headers, trigger_fn, expected_kind):
                 elif text.startswith("data:"):
                     data = text.split(":", 1)[1].strip()
                     events.append((event_name, data))
-                    if event_name == "connected":
-                        connected.set()
-                    elif event_name == expected_kind:
+                    if event_name == expected_kind:
                         got_update.set()
                         break
         except Exception as e:
@@ -239,8 +242,10 @@ def test_sse_stream(port, path, headers, trigger_fn, expected_kind):
 
     t = threading.Thread(target=reader, daemon=True)
     t.start()
-    assert connected.wait(3.0), f"SSE {path} did not send connected event; errors={errors}"
+    assert connected.wait(3.0), f"SSE {path} did not flush 200 headers upfront; errors={errors}"
     assert not errors, f"SSE {path} error: {errors}"
+    # Brief yield so the server enters .Bus.Subscribe after flushing 200 headers.
+    time.sleep(0.05)
     trigger_fn()
     assert got_update.wait(3.0), f"SSE {path} did not receive {expected_kind!r} event; events={events}"
     t.join(timeout=2.0)

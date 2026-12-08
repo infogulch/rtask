@@ -1,7 +1,7 @@
 [tools]
 go = "1.26"
 "go:github.com/caddyserver/xcaddy/cmd/xcaddy" = "0.4.6"
-"github:infogulch/xtemplate" = "0.15.1"
+"github:infogulch/xtemplate" = "0.15.2"
 
 [env]
 _.path = "{{config_root}}/.bin"
@@ -16,7 +16,7 @@ outputs = [".bin/caddy"]
 run = """
 mkdir -p .bin
 xcaddy build v2.11.9 \
-  --with github.com/infogulch/xtemplate/caddy/standard@v0.15.1 \
+  --with github.com/infogulch/xtemplate/caddy/standard@v0.15.2 \
   --output .bin/caddy
 """
 
